@@ -497,15 +497,14 @@ def permission_for(method: str, path: str):
     if path.startswith("/api/admin/purchasing"):
         return _purchasing(method, path)
     if path.startswith("/api/admin/ops-dispatch"):
-        # Planning flags, feature switches, follow-ups, and unlinked orders.
-        # The page is open to purchasing and sales as well as production.
-        # Approving a packing slip can email a customer. The confirmation
-        # run can patch an expected date only when the caller passes write_bc.
+        # Planning flags, feature switches, follow-ups, and unlinked orders
+        # are readable by purchasing and sales as well as production.
+        # Every other method stays admin-only. Approving a packing slip
+        # sends email. The confirmation run and ingest can be asked to
+        # patch Business Central. Those are not purchasing or production edits.
         if method in _SAFE:
             return ("any", "production.view", "purchase_orders.view", "sales_orders.view")
-        if path.endswith("/approve"):
-            return ("any", "production.edit", "purchase_orders.send")
-        return ("any", "production.edit", "purchase_orders.edit")
+        return ("perm", "users.manage")
     if path.startswith("/api/admin/invoices") or path.startswith("/api/admin/vendor-acks") or path.startswith("/api/admin/po-agent"):
         return _level(method, "purchase_orders.view", "purchase_orders.edit")
     if path.startswith("/api/admin/catalog") or path.startswith("/api/admin/inventory-agent"):

@@ -153,4 +153,6 @@ These stay off the key:
 - `POST /api/kpi/recalculate` (admin sign-in only; the saved snapshot is what the key can read)
 - `POST /api/ops/messages/4/approve` and `POST /api/ops/messages/4/reject` (a person approves mail)
 - `POST /api/ops/sync`
-- `POST /api/admin/ops-dispatch/supplier-confirmations/run` (can patch Business Central when write_bc is set)
+- `POST /api/admin/ops-dispatch/supplier-confirmations/run` (admin sign-in only; `write_bc=true` does not patch Business Central while `SUPPLIER_CONFIRM_BC_WRITE` is false)
+- `POST /api/admin/ops-dispatch/supplier-confirmations/ingest`
+- `POST /api/admin/ops-dispatch/packing-slips/1/approve`

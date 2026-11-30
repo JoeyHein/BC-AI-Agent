@@ -58,9 +58,17 @@ _BODY_ATTACHMENT = "(body)"
 
 
 def bc_write_enabled(explicit: Optional[bool] = None) -> bool:
+    """Whether this call may PATCH expectedReceiptDate.
+
+    ``SUPPLIER_CONFIRM_BC_WRITE`` is a hard off. Passing ``write_bc=True``
+    on the run or ingest route cannot turn a write on while the flag is false.
+    When the flag is on, an explicit ``False`` still skips that one call.
+    """
+    if not settings.SUPPLIER_CONFIRM_BC_WRITE:
+        return False
     if explicit is not None:
         return bool(explicit)
-    return bool(settings.SUPPLIER_CONFIRM_BC_WRITE)
+    return True
 
 
 def _tables(db: Session) -> set:

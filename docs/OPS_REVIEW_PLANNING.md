@@ -38,7 +38,7 @@ The mailbox poll stores the supplier's order number and the promised date on `su
 | `SUPPLIER_CONFIRM_LOOKBACK_HOURS` | `72` | How far back each poll looks. |
 | `PLANNING_INTERNAL_LEAD_DAYS` | `3` | Business days added to the supplier date when deciding lateness. |
 
-The run endpoint takes `write_bc` (default `false`). Passing `true` is the same patch, still only `expectedReceiptDate`, and it is logged.
+The run endpoint takes `write_bc` (default `false`). `SUPPLIER_CONFIRM_BC_WRITE` is a hard off: passing `write_bc=true` does not patch Business Central while that flag is false. When the flag is on, the patch is still only `expectedReceiptDate`, and it is logged. The run, ingest, and packing-slip approve routes are admin-only (`users.manage`). Reading Planning Flags is not.
 
 ## 3. Customer update when a date moves
 
@@ -85,7 +85,8 @@ The weekly review was denied on the order tracker, the approval queue, and the p
 
 - A staff login with `production.view`, `purchase_orders.view`, or `sales_orders.view` can GET `/api/ops/tracker`, `/api/ops/messages`, `/api/ops/weekly-summary`, and `/api/admin/ops-dispatch`.
 - An automation service key with `orders:read` or `purchasing:read` can GET those same routes.
-- POST approve, reject, and the supplier-confirmation run stay off the service-key list. Approving a customer update still requires the existing send permission, and it still refuses a draft with no recipient. `SUPPLIER_CONFIRM_BC_WRITE` stays off.
+- POST approve, reject, and the supplier-confirmation run stay off the service-key list. For a staff login they also require `users.manage`. A purchasing or production login can read Planning Flags and cannot approve a packing slip or pass `write_bc=true`.
+- Approving a customer update still requires the existing send permission, and it still refuses a draft with no recipient. `SUPPLIER_CONFIRM_BC_WRITE` stays off, and a request cannot override that.
 
 ```bash
 cd backend && python -m alembic upgrade head

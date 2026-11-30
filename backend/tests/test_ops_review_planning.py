@@ -295,6 +295,7 @@ class TestSupplierApply:
                 return data
 
         monkeypatch.setattr(confirm, "bc_client", FakeBC())
+        monkeypatch.setattr(confirm.settings, "SUPPLIER_CONFIRM_BC_WRITE", True)
         db = _db()
         parsed = parse_confirmation_text(
             subject="Revised Confirmation Order#116500 / PO#000959",
@@ -313,6 +314,29 @@ class TestSupplierApply:
             "data": {"expectedReceiptDate": "2026-12-04"},
         }]
         assert db.query(SupplierDateChange).one().bc_status == "written"
+
+    def test_write_bc_true_cannot_override_the_off_switch(self, monkeypatch):
+        def _boom(*args, **kwargs):
+            raise AssertionError("Business Central was written")
+
+        monkeypatch.setattr(confirm.settings, "SUPPLIER_CONFIRM_BC_WRITE", False)
+        monkeypatch.setattr(confirm.bc_client, "update_purchase_order_line", _boom)
+        monkeypatch.setattr(confirm.bc_client, "get_purchase_order_by_number", _boom)
+        db = _db()
+        parsed = parse_confirmation_text(
+            subject="Revised Confirmation Order#116500 / PO#000959",
+            sender="mpadda@upwardor.com",
+            body="Completion Date: 2026-12-04",
+        )
+        result = confirm.apply_confirmations(
+            db, parsed, purchase_orders=[_po("PO-000959", "Upwardor", "2026-11-03")],
+            sales_orders=[], write_bc=True,
+        )
+        db.commit()
+        assert result["write_bc"] is False
+        assert result["bc_written"] == 0
+        assert result["bc_held"] == 1
+        assert db.query(SupplierDateChange).one().bc_status == "held"
 
     def test_oregan_seed_is_a_pending_draft(self):
         db = _db()

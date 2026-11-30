@@ -5,17 +5,24 @@ No live Business Central or Graph calls. Nothing here sends mail.
 
 from datetime import date, datetime
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api.ops_dispatch import get_db, router as dispatch_router
 from app.config import Settings
 from app.db.models import (
     OpsActionItem,
     OpsOutboundMessage,
     OpsTrackedPo,
     SupplierConfirmation,
+    User,
+    UserRole,
 )
+from app.services.auth_service import AuthService
+from app.services.staff_permissions import permission_for
 from app.services import supplier_confirmation_service as confirm
 from app.services.customer_update_drafts import (
     recipient_for_order,
@@ -265,6 +272,80 @@ def test_review_payload_does_not_send(monkeypatch):
     )
     assert review["unlinked_orders"][0]["so_number"] == "SO-001336"
     assert review["overdue_receipts"][0]["po_number"] == "PO-001031"
+
+
+def test_staff_posts_to_ops_dispatch_stay_admin_only(monkeypatch):
+    """Purchasing can read Planning Flags. They cannot send a slip or write BC."""
+    posts = (
+        ("post", "/api/admin/ops-dispatch/supplier-confirmations/run?write_bc=true", None),
+        ("post", "/api/admin/ops-dispatch/supplier-confirmations/ingest", {"messages": [], "write_bc": True}),
+        ("post", "/api/admin/ops-dispatch/packing-slips/run?auto_send=true", None),
+        ("post", "/api/admin/ops-dispatch/packing-slips/1/approve", {"to_email": "buyer@example.com"}),
+        ("post", "/api/admin/ops-dispatch/packing-slips/1/reject", None),
+        ("patch", "/api/admin/ops-dispatch/packing-slips/1", {"to_email": "buyer@example.com"}),
+    )
+    for method, path, _body in posts:
+        assert permission_for(method.upper(), path.split("?", 1)[0]) == ("perm", "users.manage")
+    assert permission_for("GET", "/api/admin/ops-dispatch") == (
+        "any", "production.view", "purchase_orders.view", "sales_orders.view",
+    )
+
+    def _ran(*args, **kwargs):
+        raise AssertionError("ops-dispatch write ran without users.manage")
+
+    import app.api.ops_dispatch as dispatch_api
+    monkeypatch.setattr(dispatch_api, "process_inbox", _ran)
+    monkeypatch.setattr(dispatch_api, "ingest_messages", _ran)
+    monkeypatch.setattr(dispatch_api, "process_recent", _ran)
+    monkeypatch.setattr(dispatch_api, "approve_slip", _ran)
+    monkeypatch.setattr(dispatch_api, "reject_slip", _ran)
+    monkeypatch.setattr(dispatch_api, "update_recipient", _ran)
+    monkeypatch.setattr(dispatch_api, "list_slips", lambda db: [])
+    monkeypatch.setattr(dispatch_api, "dispatch_summary", lambda db: {"flags_enabled": {}})
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    User.__table__.create(engine)
+    for model in (SupplierConfirmation, OpsOutboundMessage, OpsActionItem):
+        model.__table__.create(engine)
+    db = sessionmaker(bind=engine)()
+    buyer = User(
+        email="buyer@opendc.ca",
+        password_hash="x",
+        name="Buyer",
+        role=UserRole.PURCHASING,
+        is_active=True,
+        user_type="INTERNAL",
+        permissions={
+            "production.edit": True,
+            "purchase_orders.edit": True,
+            "purchase_orders.send": True,
+            "users.manage": False,
+        },
+    )
+    db.add(buyer)
+    db.commit()
+    token = AuthService.create_access_token({"sub": str(buyer.id), "user_type": "INTERNAL"})
+    app = FastAPI()
+    app.include_router(dispatch_router)
+
+    def _override_db():
+        yield db
+
+    app.dependency_overrides[get_db] = _override_db
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    listed = client.get("/api/admin/ops-dispatch", headers=headers)
+    assert listed.status_code == 200, listed.text
+
+    for method, path, body in posts:
+        response = getattr(client, method)(path, headers=headers, json=body)
+        assert response.status_code == 403, (method, path, response.text)
+        assert response.json()["detail"] == "Admin access required"
 
 
 def test_purchasing_service_key_can_read_the_review_routes():
