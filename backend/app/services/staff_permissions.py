@@ -496,6 +496,16 @@ def permission_for(method: str, path: str):
 
     if path.startswith("/api/admin/purchasing"):
         return _purchasing(method, path)
+    if path.startswith("/api/admin/ops-dispatch"):
+        # Planning flags, feature switches, follow-ups, and unlinked orders.
+        # The page is open to purchasing and sales as well as production.
+        # Approving a packing slip can email a customer. The confirmation
+        # run can patch an expected date only when the caller passes write_bc.
+        if method in _SAFE:
+            return ("any", "production.view", "purchase_orders.view", "sales_orders.view")
+        if path.endswith("/approve"):
+            return ("any", "production.edit", "purchase_orders.send")
+        return ("any", "production.edit", "purchase_orders.edit")
     if path.startswith("/api/admin/invoices") or path.startswith("/api/admin/vendor-acks") or path.startswith("/api/admin/po-agent"):
         return _level(method, "purchase_orders.view", "purchase_orders.edit")
     if path.startswith("/api/admin/catalog") or path.startswith("/api/admin/inventory-agent"):
@@ -542,6 +552,14 @@ def permission_for(method: str, path: str):
         if method in _SAFE:
             return ("any", "production.view", "purchase_orders.view")
         return ("any", "production.edit", "purchase_orders.edit")
+    if method in _SAFE and (
+        path in ("/api/ops/tracker", "/api/ops/messages", "/api/ops/actions", "/api/ops/weekly-summary")
+        or path.startswith("/api/ops/tracker/orders/")
+    ):
+        # The weekly review and purchasing staff read the tracker and the
+        # approval queue. They do not all have the production page. Sending
+        # stays on the approve route.
+        return ("any", "production.view", "purchase_orders.view", "sales_orders.view")
     if path.startswith("/api/ops/messages/") and (path.endswith("/approve") or path.endswith("/reject")):
         # Supplier reminders are purchasing mail. Customer updates are checked
         # again in the route so a purchasing login cannot send one.

@@ -483,7 +483,10 @@ class TestDispatchApi:
         assert listed.status_code == 200
         body = listed.json()
         assert body["late"]["late_count"] == 1
-        assert body["customer_updates"][0]["so_number"] == "SO-001295"
+        updates = {row["so_number"]: row for row in body["customer_updates"]}
+        assert "SO-001295" in updates
+        assert "SO-000008" in updates
+        assert updates["SO-000008"]["status"] == "pending"
         assert body["flags_enabled"]["packing_slip_auto_send"] is False
         assert body["flags_enabled"]["supplier_confirm_bc_write"] is False
 

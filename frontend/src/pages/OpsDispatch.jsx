@@ -71,9 +71,28 @@ export function OpsDispatchView({ data, notice, onApprove, onReject, onOpenPdf, 
       </section>
 
       <section>
+        <h2 className="text-lg font-semibold text-gray-900">Waiting on us</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Customer and supplier threads with no reply for more than 1 business day,
+          and purchase orders past the supplier&apos;s date with nothing received.
+        </p>
+        <FollowUpTable threads={data?.follow_ups || []} receipts={data?.overdue_receipts || []} />
+      </section>
+
+      <section>
+        <h2 className="text-lg font-semibold text-gray-900">No purchase order</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Open sales orders at least 1 business day old with no linked purchase order and no stock coverage.
+          A possible PO is a suggestion. Nothing here is written to Business Central.
+        </p>
+        <UnlinkedTable rows={data?.unlinked_orders || []} />
+      </section>
+
+      <section>
         <h2 className="text-lg font-semibold text-gray-900">Customer updates waiting for approval</h2>
         <p className="mt-1 text-sm text-gray-600">
-          These drafts are not sent. Approve them from the Order Tracker after you add the recipient.
+          These drafts are not sent. Approve them from the Order Tracker. The recipient comes from the
+          sales order contact or the customer card.
         </p>
         <div className="mt-3 space-y-3">
           {updates.length === 0 && <p className="text-sm text-gray-500">No customer update is waiting.</p>}
@@ -86,6 +105,9 @@ export function OpsDispatchView({ data, notice, onApprove, onReject, onOpenPdf, 
                 {row.new_date && <span className="text-sm text-gray-600">Expected {row.new_date}</span>}
               </div>
               <p className="mt-1 text-sm text-gray-600">{row.reason}</p>
+              <p className="mt-1 text-sm text-gray-700">
+                To: {row.to_email || 'No recipient yet'}
+              </p>
               <pre className="mt-3 whitespace-pre-wrap rounded bg-gray-50 p-3 text-sm text-gray-800">{row.body_text}</pre>
             </article>
           ))}
@@ -184,6 +206,102 @@ function LateTable({ rows }) {
               <td className="px-3 py-2 font-medium">{row.so_number}</td>
               <td className="px-3 py-2">{row.customer}</td>
               <td className="px-3 py-2">{row.requested_date}</td>
+              <td className="px-3 py-2">{row.reason}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function FollowUpTable({ threads, receipts }) {
+  if (!threads.length && !receipts.length) {
+    return <p className="mt-2 text-sm text-gray-500">Nothing is waiting past a business day.</p>
+  }
+  return (
+    <div className="mt-3 space-y-4">
+      {threads.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+          <table className="min-w-full text-sm">
+            <thead className="bg-gray-50 text-left text-gray-600">
+              <tr>
+                <th className="px-3 py-2">Who</th>
+                <th className="px-3 py-2">From</th>
+                <th className="px-3 py-2">Subject</th>
+                <th className="px-3 py-2">Since</th>
+                <th className="px-3 py-2">Days</th>
+              </tr>
+            </thead>
+            <tbody>
+              {threads.map((row) => (
+                <tr key={`${row.message_id || row.subject}-${row.received_on}`} className="border-t border-gray-100">
+                  <td className="px-3 py-2">{row.side === 'supplier' ? 'Supplier' : 'Customer'}</td>
+                  <td className="px-3 py-2">{row.from_name || row.from_email}</td>
+                  <td className="px-3 py-2">
+                    {row.web_link ? <a className="text-blue-700 hover:underline" href={row.web_link}>{row.subject}</a> : row.subject}
+                  </td>
+                  <td className="px-3 py-2">{row.received_on}</td>
+                  <td className="px-3 py-2">{row.business_days}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {receipts.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+          <table className="min-w-full text-sm">
+            <thead className="bg-gray-50 text-left text-gray-600">
+              <tr>
+                <th className="px-3 py-2">PO</th>
+                <th className="px-3 py-2">Vendor</th>
+                <th className="px-3 py-2">Promised</th>
+                <th className="px-3 py-2">Why</th>
+              </tr>
+            </thead>
+            <tbody>
+              {receipts.map((row) => (
+                <tr key={row.po_number} className="border-t border-gray-100">
+                  <td className="px-3 py-2 font-medium">{row.po_number}</td>
+                  <td className="px-3 py-2">{row.vendor}</td>
+                  <td className="px-3 py-2">{row.promised_date}</td>
+                  <td className="px-3 py-2">{row.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function UnlinkedTable({ rows }) {
+  if (!rows.length) {
+    return <p className="mt-2 text-sm text-gray-500">No open sales order is missing both a purchase order and stock coverage.</p>
+  }
+  return (
+    <div className="mt-3 overflow-x-auto rounded-lg border border-gray-200 bg-white">
+      <table className="min-w-full text-sm">
+        <thead className="bg-gray-50 text-left text-gray-600">
+          <tr>
+            <th className="px-3 py-2">SO</th>
+            <th className="px-3 py-2">Customer</th>
+            <th className="px-3 py-2">Entered</th>
+            <th className="px-3 py-2">Possible PO</th>
+            <th className="px-3 py-2">Why</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.so_number} className="border-t border-gray-100">
+              <td className="px-3 py-2 font-medium">{row.so_number}</td>
+              <td className="px-3 py-2">{row.customer}</td>
+              <td className="px-3 py-2">{row.order_date}</td>
+              <td className="px-3 py-2">
+                {row.suggested_po ? `${row.suggested_po}${row.suggested_vendor ? ` (${row.suggested_vendor})` : ''}` : '—'}
+              </td>
               <td className="px-3 py-2">{row.reason}</td>
             </tr>
           ))}

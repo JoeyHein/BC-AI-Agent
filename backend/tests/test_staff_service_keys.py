@@ -215,6 +215,11 @@ class TestScopeRules:
         assert route_allowed("GET", "/api/inventory/levels", b"", granted)[0] is True
         assert route_allowed("GET", "/inventory/item/PN10", b"", granted)[0] is True
         assert route_allowed("GET", "/api/admin/purchasing/so-po-links", b"", granted)[0] is True
+        assert route_allowed("GET", "/api/ops/tracker", b"", granted)[0] is True
+        assert route_allowed("GET", "/api/ops/messages", b"", granted)[0] is True
+        assert route_allowed("GET", "/api/admin/ops-dispatch", b"", granted)[0] is True
+        assert route_allowed("POST", "/api/ops/messages/4/approve", b"", granted)[0] is False
+        assert route_allowed("POST", "/api/admin/ops-dispatch/supplier-confirmations/run", b"", granted)[0] is False
         assert route_allowed("GET", "/api/admin/purchasing/requirements", b"", granted)[0] is True
         assert route_allowed("GET", "/api/admin/purchasing/so-complete-po/preview", b"", granted)[0] is True
         assert route_allowed("GET", "/api/admin/purchasing/vendors", b"", granted)[0] is True

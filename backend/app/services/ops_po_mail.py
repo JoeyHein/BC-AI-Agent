@@ -9,6 +9,7 @@ live scan. Tests pass the same message shape the Graph client already returns.
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence
@@ -23,6 +24,8 @@ from app.services.ops_tracker_service import (
     record_activity,
     refresh_lifecycle,
 )
+
+logger = logging.getLogger(__name__)
 
 _PO_RE = re.compile(r"\bPO-\d+\b", re.IGNORECASE)
 _ORDER_NO_RES = (
@@ -362,6 +365,20 @@ def _record_reply(db: Session, match: dict, stock_lookup: Callable[[str], dict])
     if extracted.get("vendor_order_no") or ship:
         po.ack_status = "acknowledged"
         po.ack_received_at = _as_datetime(match.get("received_at")) or datetime.utcnow()
+        try:
+            from app.services.supplier_confirmation_service import store_mail_acknowledgement
+            store_mail_acknowledgement(
+                db,
+                po_number=po.po_number,
+                vendor_name=po.vendor_name or "",
+                supplier_order_no=extracted.get("vendor_order_no"),
+                expected_date=ship,
+                sender_email=match.get("from_email") or "",
+                subject=match.get("subject") or "",
+                source_email_id=match.get("message_id") or "",
+            )
+        except Exception:
+            logger.warning("Could not store supplier confirmation for %s", po.po_number)
     missing_bits = []
     if extracted["missing_phrases"]:
         missing_bits.append(", ".join(extracted["missing_phrases"]))

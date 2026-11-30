@@ -455,8 +455,18 @@ def test_snapshot_from_bc_maps_orders_pos_and_acks():
 
 
 def test_permissions_gate_reads_and_approval():
-    assert permission_for("GET", "/api/ops/tracker") == ("perm", "production.view")
-    assert permission_for("GET", "/api/ops/weekly-summary") == ("perm", "production.view")
+    assert permission_for("GET", "/api/ops/tracker") == (
+        "any", "production.view", "purchase_orders.view", "sales_orders.view",
+    )
+    assert permission_for("GET", "/api/ops/messages") == (
+        "any", "production.view", "purchase_orders.view", "sales_orders.view",
+    )
+    assert permission_for("GET", "/api/ops/weekly-summary") == (
+        "any", "production.view", "purchase_orders.view", "sales_orders.view",
+    )
+    assert permission_for("GET", "/api/admin/ops-dispatch") == (
+        "any", "production.view", "purchase_orders.view", "sales_orders.view",
+    )
     assert permission_for("POST", "/api/ops/messages/4/approve") == ("any", "production.edit", "purchase_orders.send")
     assert permission_for("GET", "/api/ops/purchasing-work") == ("any", "production.view", "purchase_orders.view")
     assert permission_for("POST", "/api/ops/activity") == ("any", "production.edit", "purchase_orders.edit")

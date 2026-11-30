@@ -103,6 +103,21 @@ _RULES: list[tuple[str, re.Pattern[str], str, Optional[str]]] = [
     ("POST", re.compile(r"^(/api)?/inventory/check-availability$"), INVENTORY_READ, None),
     ("GET", re.compile(r"^/api/admin/catalog/parts$"), INVENTORY_READ, None),
     # Purchasing reads: requirements, SO–PO links, draft PO list/validate/pdf.
+    # Order tracker, approval queue, and planning-flag switches. Read only.
+    # Approve, reject, sync, and the confirmation run stay off this list:
+    # those can send mail or patch Business Central.
+    ("GET", re.compile(r"^/api/ops/tracker$"), ORDERS_READ, None),
+    ("GET", re.compile(r"^/api/ops/tracker$"), PURCHASING_READ, None),
+    ("GET", re.compile(r"^/api/ops/tracker/orders/[^/]+/audit$"), ORDERS_READ, None),
+    ("GET", re.compile(r"^/api/ops/tracker/orders/[^/]+/audit$"), PURCHASING_READ, None),
+    ("GET", re.compile(r"^/api/ops/messages$"), ORDERS_READ, None),
+    ("GET", re.compile(r"^/api/ops/messages$"), PURCHASING_READ, None),
+    ("GET", re.compile(r"^/api/ops/actions$"), ORDERS_READ, None),
+    ("GET", re.compile(r"^/api/ops/actions$"), PURCHASING_READ, None),
+    ("GET", re.compile(r"^/api/ops/weekly-summary$"), ORDERS_READ, None),
+    ("GET", re.compile(r"^/api/ops/weekly-summary$"), PURCHASING_READ, None),
+    ("GET", re.compile(r"^/api/admin/ops-dispatch$"), ORDERS_READ, None),
+    ("GET", re.compile(r"^/api/admin/ops-dispatch$"), PURCHASING_READ, None),
     ("GET", re.compile(r"^/api/admin/purchasing/requirements$"), PURCHASING_READ, None),
     ("GET", re.compile(r"^/api/admin/purchasing/so-po-links$"), PURCHASING_READ, None),
     ("GET", re.compile(r"^/api/admin/purchasing/draft-pos$"), PURCHASING_READ, None),
