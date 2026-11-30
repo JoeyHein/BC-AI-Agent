@@ -122,6 +122,19 @@ The same inventory paths are also accepted without the `/api` prefix.
 | `vendor_acks:run` | `GET /api/admin/vendor-acks` |
 | `vendor_acks:run` | `POST /api/admin/vendor-acks/run` |
 
+## Order tracker and planning flags
+
+Read only. Either `orders:read` or `purchasing:read` is enough. Approve, reject, sync, and the supplier-confirmation run are not on this list.
+
+| Scope | Route | What it returns |
+| --- | --- | --- |
+| `orders:read` or `purchasing:read` | `GET /api/ops/tracker` | Order tracker. |
+| `orders:read` or `purchasing:read` | `GET /api/ops/tracker/orders/SO-001336/audit` | Field history for one sales order. |
+| `orders:read` or `purchasing:read` | `GET /api/ops/messages` | Approval queue. Pending mail is not sent by this call. |
+| `orders:read` or `purchasing:read` | `GET /api/ops/actions` | Open to-do items. |
+| `orders:read` or `purchasing:read` | `GET /api/ops/weekly-summary` | Weekly ops review counts. |
+| `orders:read` or `purchasing:read` | `GET /api/admin/ops-dispatch` | Planning flags, follow-ups, unlinked orders, and which intake switches are on. |
+
 ## Still refused
 
 These stay off the key:
@@ -138,3 +151,8 @@ These stay off the key:
 - `PUT /api/settings/pricing-tiers`
 - `GET /api/auth/users` and any user-management route
 - `POST /api/kpi/recalculate` (admin sign-in only; the saved snapshot is what the key can read)
+- `POST /api/ops/messages/4/approve` and `POST /api/ops/messages/4/reject` (a person approves mail)
+- `POST /api/ops/sync`
+- `POST /api/admin/ops-dispatch/supplier-confirmations/run` (admin sign-in only; `write_bc=true` does not patch Business Central while `SUPPLIER_CONFIRM_BC_WRITE` is false)
+- `POST /api/admin/ops-dispatch/supplier-confirmations/ingest`
+- `POST /api/admin/ops-dispatch/packing-slips/1/approve`

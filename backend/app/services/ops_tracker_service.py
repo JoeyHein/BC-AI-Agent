@@ -442,6 +442,7 @@ def _so_numbers_from_po(po: dict) -> List[str]:
                 found.append(number)
 
     add(po.get("external_document_number"))
+    add(po.get("your_reference"))
     for number in po.get("so_numbers") or []:
         add(str(number))
     for line in po.get("lines") or []:
@@ -1068,6 +1069,20 @@ def _queue_overdue_updates(db: Session, today: date) -> None:
         if _order_is_shipped(order) or not past:
             _withdraw_customer(db, order.so_number, "overdue")
             continue
+        already = (
+            db.query(OpsOutboundMessage)
+            .filter(
+                OpsOutboundMessage.kind == "customer_update",
+                OpsOutboundMessage.so_number == order.so_number,
+                OpsOutboundMessage.status == "pending",
+            )
+            .all()
+        )
+        if already:
+            for pending_row in already:
+                if not pending_row.to_email and order.customer_email:
+                    pending_row.to_email = order.customer_email
+            continue
         parts = [f"{label}:{day.isoformat()}" for label, day in past]
         dedupe = f"customer:{order.so_number}:overdue:{'|'.join(parts)}"
         if _customer_handled(db, dedupe):
@@ -1226,9 +1241,11 @@ def _reconcile_mail(db: Session, emails: dict, today: date) -> None:
             "due_at": _at(due),
             "payload_json": {
                 "from_email": message["from_email"],
+                "from_name": message.get("from_name") or "",
                 "subject": message["subject"],
                 "web_link": message["web_link"],
                 "conversation_id": message["conversation_id"],
+                "received_at": message["received_at"].isoformat() if message.get("received_at") else None,
             },
         })
     _close_missing(db, ("needs_reply",), keep)
@@ -1572,6 +1589,7 @@ def snapshot_from_bc(bc: Any, db: Session) -> dict:
         })
     return {
         "orders": [_normalize_sales_order(row) for row in sales],
+        "raw_orders": sales,
         "purchase_orders": [_normalize_purchase_order(row) for row in purchase_orders],
         "vendors": [_normalize_vendor(row) for row in vendors],
         "receipts": [
@@ -1596,6 +1614,28 @@ def _line_shipment_date(lines: Sequence[dict]) -> Optional[str]:
     return min(found).isoformat()
 
 
+def _sales_order_email(row: dict) -> Optional[str]:
+    """Contact email on the sales order, then the customer email on the order."""
+    for key in ("contact", "sellToContact"):
+        value = row.get(key)
+        if isinstance(value, dict):
+            email = value.get("email") or ""
+            if isinstance(email, str) and "@" in email:
+                return email.strip()
+    for key in (
+        "email",
+        "sellToEmail",
+        "sellToContactEmail",
+        "customerEmail",
+        "customer_email",
+        "contactEmail",
+    ):
+        value = row.get(key)
+        if isinstance(value, str) and "@" in value:
+            return value.strip()
+    return None
+
+
 def _normalize_sales_order(row: dict) -> dict:
     raw_lines = row.get("salesOrderLines") or row.get("lines") or []
     lines = []
@@ -1613,7 +1653,7 @@ def _normalize_sales_order(row: dict) -> dict:
         "id": row.get("id"),
         "customer_number": row.get("customerNumber") or row.get("customer_number"),
         "customer_name": row.get("customerName") or row.get("customer_name"),
-        "customer_email": row.get("email") or row.get("sellToEmail") or row.get("customer_email"),
+        "customer_email": _sales_order_email(row),
         "external_document_number": row.get("externalDocumentNumber") or row.get("external_document_number") or "",
         "order_date": row.get("orderDate") or row.get("order_date"),
         "promised_date": row.get("requestedDeliveryDate") or row.get("promisedDeliveryDate") or row.get("promised_date"),
@@ -1644,6 +1684,7 @@ def _normalize_purchase_order(row: dict) -> dict:
         "expected_date": row.get("requestedReceiptDate") or row.get("expectedReceiptDate") or row.get("expected_date"),
         "vendor_order_no": row.get("vendorOrderNumber") or row.get("vendor_order_no") or "",
         "external_document_number": row.get("externalDocumentNumber") or row.get("external_document_number") or "",
+        "your_reference": row.get("yourReference") or row.get("your_reference") or "",
         "lines": lines,
     }
 
@@ -1694,7 +1735,13 @@ def run_sync(db: Session, bc: Any, graph: Any, actor: Optional[Actor] = None, to
     snapshot["emails"] = read_mailbox(graph)
     from app.services.ops_po_mail import lookup_stock_from_bc
     snapshot["stock_lookup"] = lambda item_no: lookup_stock_from_bc(bc, item_no)
-    return apply_snapshot(db, snapshot, actor=actor, today=today, allow_empty=allow_empty)
+    result = apply_snapshot(db, snapshot, actor=actor, today=today, allow_empty=allow_empty)
+    try:
+        from app.services.customer_update_drafts import sync_past_due_customer_drafts
+        sync_past_due_customer_drafts(db, snapshot.get("raw_orders") or [], today=today)
+    except Exception as exc:
+        logger.warning("Past-due customer drafts skipped: %s", exc)
+    return result
 
 
 def feed_mail(db: Session, emails: dict, today: Optional[date] = None) -> dict:

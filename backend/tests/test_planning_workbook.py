@@ -157,7 +157,8 @@ class TestWorkbookBuild:
         from openpyxl import load_workbook
         wb = load_workbook(io.BytesIO(xlsx))
         assert wb.sheetnames == [
-            "Summary", "Late Orders", "Supplier Flags", "Open Sales Orders",
+            "Summary", "Late Orders", "Supplier Flags", "Follow-ups", "Unlinked Orders",
+            "Open Sales Orders",
             "Purchase Needs per SO", "Buy List by Vendor",
             "Open Purchase Orders", "Production Orders", "Timeline Tracker",
         ]

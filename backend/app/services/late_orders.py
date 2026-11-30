@@ -27,7 +27,17 @@ from app.services.alberta_business_days import add_business_days
 _NON_STOCK = {"FREIGHT", "INSTALLATION", "DISCOUNT", "SHIPPING", "MISC", "LABOUR", "LABOR"}
 
 _SO_RE = re.compile(r"\bSO-(\d+)\b", re.IGNORECASE)
+_SO_SPACE_RE = re.compile(r"\bSO\s+(\d{3,6})\b", re.IGNORECASE)
 _CLOSED_STATUS = ("invoic", "shipped", "cancel", "closed", "complete")
+_PO_TEXT_KEYS = (
+    "externalDocumentNumber",
+    "external_document_number",
+    "yourReference",
+    "your_reference",
+    "Your_Reference",
+    "number",
+    "comment",
+)
 
 # How many open POs must share one expected date before it is treated as a
 # placeholder (the Nov 3 date stamped across the open book).
@@ -125,21 +135,30 @@ def commitment_date(order: dict) -> Optional[date]:
 
 
 def sales_orders_on_po(po: dict) -> List[str]:
-    """SO numbers written on the PO header or any line description."""
+    """SO numbers written on the PO header or any line description.
+
+    Business Central often leaves a sent purchase order in Draft. The sales
+    order may be in Your Reference, the external document, or a line
+    description (``SO-001336`` or ``SO 1336``). Comment lines are included
+    when the API actually returns them.
+    """
     found: List[str] = []
     seen = set()
 
     def add(text: str) -> None:
-        for match in _SO_RE.finditer(text or ""):
-            so = f"SO-{int(match.group(1)):06d}"
-            if so not in seen:
-                seen.add(so)
-                found.append(so)
+        blob = text or ""
+        for pattern in (_SO_RE, _SO_SPACE_RE):
+            for match in pattern.finditer(blob):
+                so = f"SO-{int(match.group(1)):06d}"
+                if so not in seen:
+                    seen.add(so)
+                    found.append(so)
 
-    add(po.get("externalDocumentNumber") or "")
-    add(po.get("number") or "")
-    for line in po.get("purchaseOrderLines") or []:
+    for key in _PO_TEXT_KEYS:
+        add(po.get(key) or "")
+    for line in po.get("purchaseOrderLines") or po.get("lines") or []:
         add(line.get("description") or "")
+        add(line.get("description2") or "")
     return found
 
 
@@ -174,15 +193,49 @@ def placeholder_dates(purchase_orders: Sequence[dict], share: int = PLACEHOLDER_
     return {day for day, n in counts.items() if n >= share}
 
 
+def po_explicitly_sent(po: dict) -> bool:
+    """True when we have evidence the vendor was emailed, whatever BC status is.
+
+    Open Distribution normally leaves a sent purchase order in Draft. Status
+    alone is not enough. A sent date, an emailed flag, or a portal record of
+    the send counts.
+    """
+    if po.get("sent_to_vendor") or po.get("emailed") or po.get("was_emailed"):
+        return True
+    for key in ("sent_at", "emailed_at", "sentDateTime"):
+        if po.get(key):
+            return True
+    return False
+
+
 def po_was_sent(po: dict) -> bool:
+    """A PO the vendor has been asked to fill.
+
+    Released / Open documents count. A Draft counts only after it has been
+    emailed or otherwise sent. An unsent Draft (nightly auto-PO, a review
+    draft still in Outlook) does not.
+    """
     status = (po.get("status") or "").strip().lower()
     if "cancel" in status:
         return False
+    if po_explicitly_sent(po):
+        return True
     if status == "draft":
         return False
     if not status and not parse_date(po.get("orderDate") or po.get("order_date")):
         return False
     return True
+
+
+def po_sent_on(po: dict) -> Optional[date]:
+    """When the PO left us. The email date wins over the BC order date."""
+    for key in ("sent_at", "emailed_at", "sentDateTime"):
+        parsed = parse_date(po.get(key))
+        if parsed:
+            return parsed
+    if not po_was_sent(po):
+        return None
+    return parse_date(po.get("orderDate") or po.get("order_date") or po.get("postingDate"))
 
 
 def _real_expected(po: dict, placeholders: set) -> Optional[date]:

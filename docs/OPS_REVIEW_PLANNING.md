@@ -25,22 +25,26 @@ Parsed, without a model call:
 
 The supplier's own order number is stored on `supplier_confirmations`. Every date decision is a row in `supplier_date_changes`.
 
-An open PO (not Draft, quantity still to receive) is flagged **3 Alberta business days** after it was sent when it has no confirmation or no real expected date. Flags show in the planning email and on **Planning Flags** (`/ops-dispatch`).
+A purchase order still to receive is flagged **3 Alberta business days** after it was sent when it has no confirmation or no real expected date. Flags show in the planning email and on **Planning Flags** (`/ops-dispatch`).
 
-| Variable | Default | What Joey turns on |
+Open Distribution normally leaves a sent purchase order in Draft. Draft is not "unsent". A PO counts as sent when Business Central status is no longer Draft, **or** the portal has a send: the order tracker `sent_at`, an activity row `po_emailed`, or `POAgentLog.emailed_at`. The clock starts on that send date. An unsent Draft (nightly auto-PO, an Outlook review draft that has not been sent) is not flagged. PO-001103, PO-001104, PO-001085, PO-001108, and PO-001114 are included once one of those send records exists, even while Business Central still says Draft.
+
+The mailbox poll stores the supplier's order number and the promised date on `supplier_confirmations`. The same fields are copied onto the order tracker. Business Central is not patched unless the write flag is on.
+
+| Variable | Default | What it does |
 |---|---|---|
-| `SUPPLIER_CONFIRM_INTAKE_ENABLED` | `false` | Scheduled mailbox poll. `POST /api/admin/ops-dispatch/supplier-confirmations/run` works either way. |
-| `SUPPLIER_CONFIRM_BC_WRITE` | `false` | PATCH `expectedReceiptDate` on outstanding lines of the matched PO. Off means the date is stored and logged as `held`. |
+| `SUPPLIER_CONFIRM_INTAKE_ENABLED` | `true` | Scheduled mailbox poll. Set `false` to stop it. `POST /api/admin/ops-dispatch/supplier-confirmations/run` works either way. If production already has this set to `false` in the environment, remove that line or set it to `true`. |
+| `SUPPLIER_CONFIRM_BC_WRITE` | `false` | PATCH `expectedReceiptDate` on outstanding lines of the matched PO. Leave this off. Off means the date is stored and logged as `held`. |
 | `SUPPLIER_CONFIRM_LOOKBACK_HOURS` | `72` | How far back each poll looks. |
 | `PLANNING_INTERNAL_LEAD_DAYS` | `3` | Business days added to the supplier date when deciding lateness. |
 
-The run endpoint takes `write_bc` (default `false`). Passing `true` is the same patch, still only `expectedReceiptDate`, and it is logged.
+The run endpoint takes `write_bc` (default `false`). `SUPPLIER_CONFIRM_BC_WRITE` is a hard off: passing `write_bc=true` does not patch Business Central while that flag is false. When the flag is on, the patch is still only `expectedReceiptDate`, and it is logged. The run, ingest, and packing-slip approve routes are admin-only (`users.manage`). Reading Planning Flags is not.
 
 ## 3. Customer update when a date moves
 
-When a newly stored supplier date pushes an open sales order past the customer's requested date, a short draft is queued on `ops_outbound_messages` (`kind=customer_update`, `status=pending`). The order tracker approval button is still the only way that email goes out. This job never calls send.
+When a newly stored supplier date pushes an open sales order past the customer's requested date, a short draft is queued on `ops_outbound_messages` (`kind=customer_update`, `status=pending`). Separately, every open sales order whose requested date is already past, and that does not already have a pending draft, gets one too. The order tracker approval button is still the only way that email goes out. This job never calls send.
 
-Seeded draft: **O'Regan, SO-001295, expected 2026-12-04, PO-000959 and PO-001049.** It has no recipient until someone adds one. Approving it without an address is refused by the existing tracker.
+The recipient is the sales order contact email, then any customer email on the sales order, then the customer card (the cached Business Central customer, profile contacts, or one customer lookup). The O'Regan draft (SO-001295, expected 2026-12-04, PO-000959 and PO-001049) is filled the same way. Approving a draft that still has no address is refused.
 
 ## 4. Packing slips
 
@@ -54,9 +58,35 @@ When a sales shipment is posted, the portal can build a PDF (sales order, custom
 
 `POST /api/admin/ops-dispatch/packing-slips/{id}/approve` sends that one slip. Reject does not email.
 
+## 5. Daily follow-ups and missing purchase orders
+
+**Planning Flags** (`/ops-dispatch`) and the morning planning email include two more sections.
+
+Waiting on us:
+
+- Customer and supplier email threads with no reply from Open Distribution for more than 1 Alberta business day. The morning email reads the mailbox when Outlook is connected. The page also uses reply tasks the order tracker already stored.
+- Purchase orders whose supplier promised date has passed and nothing has been received. A date shared across the open book is not a promised date. A Draft counts once it was emailed.
+
+No purchase order:
+
+- An open sales order, at least 1 Alberta business day after its order date, with no linked purchase order and no on-hand coverage for the outstanding items.
+- A link is the sales order number on the purchase order (external document, your reference, or a line), the same customer PO on both documents, a portal allocation, or a tracker line. Business Central does not return PO comment lines in this tenant, so a hand-keyed PO whose only reference is a comment is not an automatic link.
+- When the open items line up with one purchase order that is not already tied to several other sales orders, the row names that PO as a possible link. Babe Builders SO-001336 / Janus PO-001031 is that shape. The suggestion is not written to Business Central.
+
 ## Migration
 
 `g2h3i4j5k6l7` creates `supplier_confirmations`, `supplier_confirmation_sources`, `supplier_date_changes`, and `packing_slips`, and inserts the O'Regan draft when `ops_outbound_messages` already exists.
+
+No new migration for the follow-ups, the link check, the Draft-sent rule, or the customer-update recipient. Those use the tables above plus the order tracker.
+
+## Who can read the tracker
+
+The weekly review was denied on the order tracker, the approval queue, and the planning-flag switches. That was a gap, not a rule we meant to keep.
+
+- A staff login with `production.view`, `purchase_orders.view`, or `sales_orders.view` can GET `/api/ops/tracker`, `/api/ops/messages`, `/api/ops/weekly-summary`, and `/api/admin/ops-dispatch`.
+- An automation service key with `orders:read` or `purchasing:read` can GET those same routes.
+- POST approve, reject, and the supplier-confirmation run stay off the service-key list. For a staff login they also require `users.manage`. A purchasing or production login can read Planning Flags and cannot approve a packing slip or pass `write_bc=true`.
+- Approving a customer update still requires the existing send permission, and it still refuses a draft with no recipient. `SUPPLIER_CONFIRM_BC_WRITE` stays off, and a request cannot override that.
 
 ```bash
 cd backend && python -m alembic upgrade head

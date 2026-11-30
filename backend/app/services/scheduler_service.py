@@ -210,9 +210,9 @@ class SchedulerService:
         )
         logger.info(f"✓ Scheduled: Upwardor order-ack intake every {ack_every} minutes")
 
-        # Supplier expected-receipt dates. No-op until
-        # SUPPLIER_CONFIRM_INTAKE_ENABLED. BC line dates stay untouched
-        # until SUPPLIER_CONFIRM_BC_WRITE. Does not send email.
+        # Supplier expected-receipt dates. On unless
+        # SUPPLIER_CONFIRM_INTAKE_ENABLED is set false. BC line dates stay
+        # untouched until SUPPLIER_CONFIRM_BC_WRITE. Does not send email.
         self.scheduler.add_job(
             func=self._supplier_confirmation_job,
             trigger=IntervalTrigger(minutes=30),
@@ -220,7 +220,7 @@ class SchedulerService:
             name="Supplier confirmations — expected receipt dates, no email",
             replace_existing=True,
         )
-        logger.info("✓ Scheduled: Supplier confirmation intake every 30 minutes [default OFF]")
+        logger.info("✓ Scheduled: Supplier confirmation intake every 30 minutes [on, BC write off]")
 
         # Packing slips for posted shipments. No-op until PACKING_SLIP_ENABLED.
         # Drafts only unless PACKING_SLIP_AUTO_SEND is on.
@@ -566,10 +566,10 @@ class SchedulerService:
                     pass
 
     def _supplier_confirmation_job(self):
-        """Poll for supplier confirmations. Off unless the intake flag is set.
+        """Poll for supplier confirmations. Runs unless the intake flag is set false.
 
         Does not send email. Business Central expected-receipt writes follow
-        SUPPLIER_CONFIRM_BC_WRITE, which defaults off.
+        SUPPLIER_CONFIRM_BC_WRITE, which stays off unless Joey turns it on.
         """
         db = None
         try:

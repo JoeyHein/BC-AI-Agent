@@ -37,6 +37,7 @@ from app.services.late_orders import (
     placeholder_dates,
     po_expected_dates,
     po_outstanding_qty,
+    po_sent_on,
     po_was_sent,
 )
 from app.services.supplier_confirmation_parser import (
@@ -57,9 +58,17 @@ _BODY_ATTACHMENT = "(body)"
 
 
 def bc_write_enabled(explicit: Optional[bool] = None) -> bool:
+    """Whether this call may PATCH expectedReceiptDate.
+
+    ``SUPPLIER_CONFIRM_BC_WRITE`` is a hard off. Passing ``write_bc=True``
+    on the run or ingest route cannot turn a write on while the flag is false.
+    When the flag is on, an explicit ``False`` still skips that one call.
+    """
+    if not settings.SUPPLIER_CONFIRM_BC_WRITE:
+        return False
     if explicit is not None:
         return bool(explicit)
-    return bool(settings.SUPPLIER_CONFIRM_BC_WRITE)
+    return True
 
 
 def _tables(db: Session) -> set:
@@ -509,6 +518,9 @@ def apply_confirmations(
                 subject=subject,
             )
             summary["stored"] += 1
+            _mirror_confirmation_to_tracker(
+                db, po_number, parsed.supplier_order_no, parsed.expected_date,
+            )
             if not parsed.expected_date:
                 continue
             po = indexed.get(po_number)
@@ -648,6 +660,146 @@ def confirmation_links(db: Session) -> tuple:
     return links, dates
 
 
+def _cached_on_hand(db: Optional[Session]) -> Optional[Dict[str, float]]:
+    """Item number → on-hand from the local catalog cache. None when we have no cache."""
+    if db is None or "bc_staging" not in _tables(db):
+        return None
+    from app.db.models import BCStagingItem
+    rows = db.query(BCStagingItem).all()
+    if not rows:
+        return None
+    hand: Dict[str, float] = {}
+    for row in rows:
+        number = (row.bc_item_number or "").strip().upper()
+        if not number:
+            continue
+        try:
+            hand[number] = float(row.bc_inventory or 0)
+        except (TypeError, ValueError):
+            hand[number] = 0.0
+    return hand or None
+
+
+def portal_sent_dates(db: Optional[Session]) -> Dict[str, date]:
+    """PO number → the day we emailed it, from portal records.
+
+    Business Central status stays Draft after a send. The send is recorded
+    on the order tracker, the activity log, or the purchasing log.
+    """
+    if db is None:
+        return {}
+    tables = _tables(db)
+    sent: Dict[str, date] = {}
+
+    def keep(number: Optional[str], when: Optional[date]) -> None:
+        key = po_base(number or "")
+        if not key or when is None:
+            return
+        current = sent.get(key)
+        if current is None or when < current:
+            sent[key] = when
+
+    if "ops_tracked_pos" in tables:
+        from app.db.models import OpsTrackedPo
+        for row in db.query(OpsTrackedPo).filter(OpsTrackedPo.sent_at.isnot(None)).all():
+            keep(row.po_number, row.sent_at.date() if row.sent_at else None)
+    if "ops_activity" in tables:
+        from app.db.models import OpsActivity
+        for row in db.query(OpsActivity).filter(OpsActivity.event_type == "po_emailed").all():
+            keep(row.po_number, row.created_at.date() if row.created_at else None)
+    if "po_agent_log" in tables:
+        from app.db.models import POAgentLog
+        for row in db.query(POAgentLog).filter(POAgentLog.emailed_at.isnot(None)).all():
+            keep(row.bc_po_number, row.emailed_at.date() if row.emailed_at else None)
+    return sent
+
+
+def apply_portal_sent_dates(db: Optional[Session], purchase_orders: Sequence[dict]) -> List[dict]:
+    """Copy portal send dates onto PO dicts that do not already carry one."""
+    marks = portal_sent_dates(db)
+    if not marks:
+        return list(purchase_orders or [])
+    stamped = []
+    for po in purchase_orders or []:
+        number = po_base(po.get("number") or "")
+        if number in marks and not po.get("sent_at") and not po.get("emailed_at"):
+            po = dict(po)
+            po["sent_at"] = marks[number].isoformat()
+        stamped.append(po)
+    return stamped
+
+
+def _mirror_confirmation_to_tracker(
+    db: Session,
+    po_number: str,
+    supplier_order_no: Optional[str],
+    expected: Optional[date],
+) -> None:
+    """Record the ack on the order tracker. Does not call Business Central."""
+    if "ops_tracked_pos" not in _tables(db):
+        return
+    if not supplier_order_no and not expected:
+        return
+    from app.db.models import OpsTrackedPo
+    row = (
+        db.query(OpsTrackedPo)
+        .filter(OpsTrackedPo.po_number == po_number)
+        .one_or_none()
+    )
+    if row is None:
+        return
+    if supplier_order_no and not (row.vendor_order_no or "").strip():
+        row.vendor_order_no = supplier_order_no
+    if expected and row.expected_date != expected:
+        row.expected_date = expected
+    row.ack_status = "acknowledged"
+    if row.ack_received_at is None:
+        row.ack_received_at = datetime.utcnow()
+    row.ack_snooze_until = None
+    row.updated_at = datetime.utcnow()
+
+
+def store_mail_acknowledgement(
+    db: Session,
+    *,
+    po_number: str,
+    vendor_name: str = "",
+    supplier_order_no: Optional[str] = None,
+    expected_date: Optional[date] = None,
+    sender_email: str = "",
+    subject: str = "",
+    source_email_id: str = "",
+) -> Optional[int]:
+    """Store a promised date and acknowledgement number read from email.
+
+    Portal only. Does not patch Business Central and does not send mail.
+    """
+    if "supplier_confirmations" not in _tables(db):
+        return None
+    if not po_number and not supplier_order_no and not expected_date:
+        return None
+    vendor = (vendor_name or "supplier").strip().lower()[:40] or "supplier"
+    parsed = ParsedSupplierConfirmation(
+        vendor_key=vendor,
+        supplier_order_no=supplier_order_no,
+        po_numbers=[po_number] if po_number else [],
+        expected_date=expected_date,
+        source="acknowledgement",
+    )
+    row = _upsert_confirmation(
+        db,
+        parsed,
+        po_number or None,
+        source_email_id=source_email_id,
+        sender_email=sender_email,
+        subject=subject,
+    )
+    if po_number:
+        _mirror_confirmation_to_tracker(db, po_number, supplier_order_no, expected_date)
+    db.flush()
+    return row.id
+
+
 def po_flags(
     purchase_orders: Sequence[dict],
     *,
@@ -664,7 +816,7 @@ def po_flags(
         if not po_was_sent(po) or po_outstanding_qty(po) <= 0:
             continue
         number = po_base(po.get("number") or "") or (po.get("number") or "")
-        sent = parse_date(po.get("orderDate") or po.get("order_date") or po.get("postingDate"))
+        sent = po_sent_on(po)
         if sent is None or business_days_between(sent, today) < CONFIRM_WAIT_BUSINESS_DAYS:
             continue
         has_confirmation = number in confirmed
@@ -705,8 +857,9 @@ def flags_for_purchase_orders(db: Optional[Session], purchase_orders: Sequence[d
                 confirmed.append(row.our_po_number)
             if row.expected_receipt_date:
                 dates[po_base(row.our_po_number) or row.our_po_number] = row.expected_receipt_date
+    stamped = apply_portal_sent_dates(db, purchase_orders)
     return po_flags(
-        purchase_orders,
+        stamped,
         today=today,
         confirmed_po_numbers=confirmed,
         confirmed_dates=dates,
@@ -1002,6 +1155,26 @@ def dispatch_summary(
             sales_orders = []
             bc_error = bc_error or str(exc)[:500]
     ensure_oregan_seed(db)
+    try:
+        from app.services.customer_update_drafts import sync_past_due_customer_drafts
+
+        def _customer_card(number: str):
+            try:
+                row = bc_client.get_customer_by_number(number)
+            except Exception:
+                return None
+            if not row:
+                return None
+            return {"email": row.get("email"), "name": row.get("displayName") or ""}
+
+        sync_past_due_customer_drafts(
+            db,
+            sales_orders or [],
+            today=today,
+            customer_lookup=_customer_card,
+        )
+    except Exception as exc:
+        logger.warning("[SupplierConfirm] customer drafts skipped: %s", exc)
     db.commit()
     links, dates = confirmation_links(db)
     from app.services.late_orders import classify_late_sales_orders
@@ -1012,9 +1185,34 @@ def dispatch_summary(
         extra_links=links,
         confirmed_po_dates=dates,
     )
+    review = {
+        "threads": [],
+        "overdue_receipts": [],
+        "unlinked_orders": [],
+        "stock_checked": False,
+    }
+    try:
+        from app.services.ops_daily_review import build_daily_review
+        on_hand = _cached_on_hand(db)
+        review = build_daily_review(
+            db,
+            sales_orders or [],
+            apply_portal_sent_dates(db, purchase_orders or []),
+            today=today,
+            on_hand=on_hand,
+            stock_checked=on_hand is not None,
+            read_mail=False,
+            confirmed_dates=dates,
+        )
+    except Exception as exc:
+        logger.warning("[SupplierConfirm] daily review skipped: %s", exc)
     return {
         "late": late,
         "flags": flags_for_purchase_orders(db, purchase_orders or [], today=today),
+        "follow_ups": review.get("threads") or [],
+        "overdue_receipts": review.get("overdue_receipts") or [],
+        "unlinked_orders": review.get("unlinked_orders") or [],
+        "stock_checked": bool(review.get("stock_checked")),
         "confirmations": list_confirmations(db),
         "date_changes": list_changes(db),
         "customer_updates": pending_customer_updates(db),

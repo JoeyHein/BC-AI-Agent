@@ -274,6 +274,8 @@ class PlanningWorkbookService:
         history = self._recent_snapshots(db)
         self.last_late_report = self._late_report(db, data, today)
         self.last_supplier_flags = self._supplier_flags(db, data["purchase_orders"], today)
+        self.last_daily_review = self._daily_review(db, data, today)
+        self._queue_customer_drafts(db, data.get("sales_orders") or [], today)
 
         # The AI morning brief — reused by the 07:00 purchasing digest, so both
         # tell the same story off one generation. Best-effort: a workbook
@@ -294,6 +296,8 @@ class PlanningWorkbookService:
         self._tab_summary(wb, req, so_rows, today, brief=brief)
         self._tab_late_orders(wb, self.last_late_report)
         self._tab_supplier_flags(wb, self.last_supplier_flags)
+        self._tab_follow_ups(wb, self.last_daily_review)
+        self._tab_unlinked(wb, self.last_daily_review)
         self._tab_sales_orders(wb, so_rows)
         self._tab_per_so_needs(wb, per_so)
         self._tab_buy_list(wb, req)
@@ -358,6 +362,7 @@ class PlanningWorkbookService:
             "late_count": 0, "open_count": len(so_rows), "late": [],
         }
         flags = getattr(self, "last_supplier_flags", None) or []
+        review = getattr(self, "last_daily_review", None) or {}
         result = {
             "snapshots": snap_count,
             "sales_orders": len(so_rows),
@@ -386,7 +391,7 @@ class PlanningWorkbookService:
         published = bool(result.get("sharepoint"))
         from app.services.late_orders import email_subject
         subject = email_subject(late)
-        html = self._email_html(late, flags, link if published else None)
+        html = self._email_html(late, flags, link if published else None, review)
         attachments = None if published else [
             {"name": fname, "content_bytes": xlsx, "content_type": XLSX_MIME}
         ]
@@ -431,8 +436,51 @@ class PlanningWorkbookService:
             logger.warning("[PlanningWorkbook] supplier flags unavailable: %s", exc)
             return []
 
-    def _email_html(self, late: dict, flags: List[dict], link: Optional[str]) -> str:
+    def _queue_customer_drafts(self, db: Optional[Session], sales_orders: List[dict], today: date) -> None:
+        if db is None:
+            return
+        try:
+            from app.services.customer_update_drafts import sync_past_due_customer_drafts
+            result = sync_past_due_customer_drafts(db, sales_orders, today=today)
+            if result.get("created") or result.get("recipients_filled"):
+                db.commit()
+        except Exception as exc:
+            logger.warning("[PlanningWorkbook] customer drafts skipped: %s", exc)
+
+    def _daily_review(self, db: Optional[Session], data: dict, today: date) -> dict:
+        try:
+            from app.services.ops_daily_review import build_daily_review
+            from app.services.supplier_confirmation_service import apply_portal_sent_dates, confirmation_links
+            req = data.get("req") or {}
+            items = req.get("items") or []
+            on_hand = {
+                str(row.get("item_no") or "").upper(): row.get("on_hand") or 0
+                for row in items
+                if row.get("item_no")
+            }
+            _links, dates = ({}, {})
+            if db is not None:
+                try:
+                    _links, dates = confirmation_links(db)
+                except Exception:
+                    dates = {}
+            return build_daily_review(
+                db,
+                data.get("sales_orders") or [],
+                apply_portal_sent_dates(db, data.get("purchase_orders") or []),
+                today=today,
+                on_hand=on_hand,
+                stock_checked=bool(items),
+                read_mail=True,
+                confirmed_dates=dates,
+            )
+        except Exception as exc:
+            logger.warning("[PlanningWorkbook] daily review unavailable: %s", exc)
+            return {"threads": [], "overdue_receipts": [], "unlinked_orders": [], "stock_checked": False}
+
+    def _email_html(self, late: dict, flags: List[dict], link: Optional[str], review: Optional[dict] = None) -> str:
         from app.services.late_orders import email_late_section
+        from app.services.ops_daily_review import email_followup_section, email_unlinked_section
         from app.services.supplier_confirmation_service import email_flags_section
 
         body = "<h2>OPENDC Daily Operations Planning</h2>"
@@ -447,6 +495,8 @@ class PlanningWorkbookService:
         body += email_late_section(late)
         body += "<h3>Supplier confirmations</h3>"
         body += email_flags_section(flags or [])
+        body += email_followup_section(review or {})
+        body += email_unlinked_section(review or {})
         if link:
             body += f'<p>Open the live planning workbook: <a href="{link}">{link}</a></p>'
         else:
@@ -493,6 +543,49 @@ class PlanningWorkbookService:
             ws.cell(row=i, column=4, value=row.get("business_days"))
             ws.cell(row=i, column=5, value=row.get("reason"))
         self._autosize(ws, {1: 14, 2: 28, 3: 14, 4: 16, 5: 64})
+
+    def _tab_follow_ups(self, wb, review: dict):
+        ws = wb.create_sheet("Follow-ups")
+        ws["A1"] = "Waiting on us, and promised dates with nothing received"
+        ws["A1"].font = _TITLE_FONT
+        ws["A2"] = "Email threads waiting more than 1 Alberta business day, then purchase orders past the supplier date."
+        headers = ["Kind", "Who", "Reference", "Since", "Business days", "Detail"]
+        self._header(ws, headers, row=4)
+        row_no = 5
+        for thread in (review or {}).get("threads") or []:
+            who = "Supplier" if thread.get("side") == "supplier" else "Customer"
+            ws.cell(row=row_no, column=1, value="Email")
+            ws.cell(row=row_no, column=2, value=who)
+            ws.cell(row=row_no, column=3, value=thread.get("from_email") or thread.get("from_name") or "")
+            ws.cell(row=row_no, column=4, value=thread.get("received_on") or "")
+            ws.cell(row=row_no, column=5, value=thread.get("business_days"))
+            ws.cell(row=row_no, column=6, value=thread.get("subject") or "")
+            row_no += 1
+        for receipt in (review or {}).get("overdue_receipts") or []:
+            ws.cell(row=row_no, column=1, value="Not received")
+            ws.cell(row=row_no, column=2, value=receipt.get("vendor") or "")
+            ws.cell(row=row_no, column=3, value=receipt.get("po_number") or "")
+            ws.cell(row=row_no, column=4, value=receipt.get("promised_date") or "")
+            ws.cell(row=row_no, column=5, value=receipt.get("business_days"))
+            ws.cell(row=row_no, column=6, value=receipt.get("reason") or "")
+            row_no += 1
+        self._autosize(ws, {1: 16, 2: 22, 3: 28, 4: 14, 5: 16, 6: 64})
+
+    def _tab_unlinked(self, wb, review: dict):
+        ws = wb.create_sheet("Unlinked Orders")
+        ws["A1"] = "Open sales orders with no purchase order and no stock coverage"
+        ws["A1"].font = _TITLE_FONT
+        ws["A2"] = "Flagged once the order is at least 1 Alberta business day old."
+        headers = ["SO #", "Customer", "Entered", "Possible PO", "Vendor", "Why"]
+        self._header(ws, headers, row=4)
+        for i, row in enumerate((review or {}).get("unlinked_orders") or [], start=5):
+            ws.cell(row=i, column=1, value=row.get("so_number"))
+            ws.cell(row=i, column=2, value=row.get("customer"))
+            ws.cell(row=i, column=3, value=row.get("order_date") or "")
+            ws.cell(row=i, column=4, value=row.get("suggested_po") or "")
+            ws.cell(row=i, column=5, value=row.get("suggested_vendor") or "")
+            ws.cell(row=i, column=6, value=row.get("reason") or "")
+        self._autosize(ws, {1: 14, 2: 28, 3: 14, 4: 16, 5: 22, 6: 72})
 
     # ── snapshot persistence ────────────────────────────────────────────────
 

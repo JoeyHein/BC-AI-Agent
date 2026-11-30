@@ -92,6 +92,7 @@ def _sales_orders_from_po(po: dict, lines: Sequence[dict]) -> List[str]:
                 found.append(so)
 
     _add(po.get("externalDocumentNumber") or "")
+    _add(po.get("yourReference") or po.get("your_reference") or "")
     for ln in lines:
         _add(ln.get("description") or "")
     return found
