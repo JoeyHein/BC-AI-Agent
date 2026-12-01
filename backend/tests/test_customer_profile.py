@@ -407,11 +407,14 @@ def test_free_mail_domain_does_not_match_another_gmail_customer(session):
 
 
 def test_bracket_that_does_not_fit_is_recorded_as_a_deviation():
+    # 3" bracket kits are stocked through 24' (TR03-STDBM-24). An 18' door
+    # keeps bracket mount. 30' is past every stocked kit, so the quote
+    # falls back to angle and records that it did.
     config = DoorConfiguration(
         door_type="commercial",
         door_series="TX450",
         door_width=144,
-        door_height=18 * 12,
+        door_height=30 * 12,
         door_count=1,
         panel_color="WHITE",
         panel_design="FLUSH",
@@ -419,6 +422,7 @@ def test_bracket_that_does_not_fit_is_recorded_as_a_deviation():
         track_mount="bracket",
     )
     parts = part_number_service._get_track_parts(config)
+    assert parts[0].part_number == "TR03-STDAM-30"
     assert any("ANGLE" in part.description.upper() for part in parts)
     assert config.deviations[0]["kind"] == "silent_substitution"
     assert config.deviations[0]["from"] == "bracket"
