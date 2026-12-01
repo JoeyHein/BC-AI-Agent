@@ -11,6 +11,7 @@ Based on Canimex Cable Drum Catalog formulas:
 Reference: Canimex Cable Drum Catalog DT0008-R02EN, Appendix 2 (Page 96)
 """
 
+import math
 import os
 import json
 import logging
@@ -186,6 +187,13 @@ CANIMEX_MIP_CAPACITY = {
 
 # Standard cycle-life columns on the Canimex MIP chart, low to high.
 STANDARD_CYCLE_LIVES = (10000, 15000, 25000, 50000, 100000)
+# 20,000 is not a Canimex column. It is log-interpolated between 15,000 and
+# 25,000 so the stress curve has the usual DASMA anchor and still passes
+# through the MIP chart the sizer uses. Oil-tempered and galvanized wire
+# share this curve: the catalog does not publish a second one, and the
+# fatigue rating in the door industry is the oil-tempered wire.
+CYCLE_LIFE_ANCHORS = (10000, 15000, 20000, 25000, 50000, 100000)
+MAX_EXTRAPOLATED_CYCLES = 1_000_000
 # Open Distribution stocks these IDs only. 1-3/4" is not carried.
 SOLD_COIL_IDS = (2.0, 2.625, 3.75, 6.0)
 COIL_CONVERSION_NOTE = (
@@ -358,6 +366,71 @@ if not DRUM_MULTIPLIERS:
 
 
 # ============================================================================
+# STRESS TO CYCLE LIFE
+# Wahl-corrected bending stress, mapped through the Canimex MIP chart.
+# ============================================================================
+
+def wahl_bending_factor(wire_diameter: float, coil_inside_diameter: float) -> float:
+    """Wahl curvature correction for a torsion spring in bending.
+
+    Kb = (4C² − C − 1) / (4C(C − 1)), C = D / d.
+    D is the mean coil diameter, inside diameter plus wire diameter.
+    This is the torsion-spring factor, not the compression-spring Wahl
+    factor that adds the 0.615/C direct-shear term.
+    """
+    d = float(wire_diameter)
+    mean = float(coil_inside_diameter) + d
+    if d <= 0 or mean <= d:
+        raise ValueError("mean coil diameter must be larger than the wire")
+    c_ratio = mean / d
+    return (4 * c_ratio * c_ratio - c_ratio - 1) / (4 * c_ratio * (c_ratio - 1))
+
+
+def corrected_bending_stress_psi(
+    wire_diameter: float, coil_inside_diameter: float, torque_in_lb: float,
+) -> float:
+    """Wahl-corrected bending stress, psi.
+
+    σ = Kb × 32 × M / (π × d³), with M in inch-pounds and d in inches.
+    """
+    d = float(wire_diameter)
+    factor = wahl_bending_factor(d, coil_inside_diameter)
+    return factor * 32.0 * float(torque_in_lb) / (math.pi * d ** 3)
+
+
+def _cycles_from_stress(anchors: List[Tuple[int, float]], stress: float) -> float:
+    """Log-interpolate cycles. Anchors are (cycles, stress), stress falling."""
+    if stress >= anchors[0][1]:
+        return _log_interp_cycles(anchors[0], anchors[1], stress)
+    if stress <= anchors[-1][1]:
+        extrapolated = _log_interp_cycles(anchors[-2], anchors[-1], stress)
+        return min(extrapolated, MAX_EXTRAPOLATED_CYCLES)
+    for left, right in zip(anchors, anchors[1:]):
+        if right[1] <= stress <= left[1]:
+            return _log_interp_cycles(left, right, stress)
+    return anchors[-1][0]
+
+
+def _log_interp_cycles(
+    left: Tuple[int, float], right: Tuple[int, float], stress: float,
+) -> float:
+    cycles_a, stress_a = left
+    cycles_b, stress_b = right
+    if abs(stress_a - stress_b) < 1e-6:
+        return float(cycles_a)
+    t = (stress_a - stress) / (stress_a - stress_b)
+    log_cycles = math.log(cycles_a) + t * (math.log(cycles_b) - math.log(cycles_a))
+    return math.exp(log_cycles)
+
+
+def _round_cycle_estimate(cycles: float) -> int:
+    """Nearest 100 cycles. 12,350 displays as 12,400; a 10k boundary stays 10,000."""
+    if not cycles or cycles <= 0:
+        return 0
+    return int(round(cycles / 100.0) * 100)
+
+
+# ============================================================================
 # DATA CLASSES
 # ============================================================================
 
@@ -382,6 +455,11 @@ class SpringResult:
     # spring's MIP. May be above the requested target. 0 when the wire
     # cannot make the lowest (10k) rating.
     achieved_cycles: int = 0
+    # Stress-based life from the Wahl-corrected bending stress, rounded to
+    # the nearest 100 cycles. This is the expected life of this spring, not
+    # the cycle target it was sized to.
+    estimated_cycles: int = 0
+    corrected_stress_psi: float = 0.0
 
     def __post_init__(self):
         """Generate part number and calculate weight after initialization."""
@@ -576,6 +654,86 @@ class SpringCalculatorService:
             if capacity is not None and capacity >= mip:
                 best = cycles
         return best
+
+    def engineering_wire(self, wire_diameter: float) -> Optional[float]:
+        """Chart wire that owns both the MIP row and the divider row."""
+        keys = [w for w in self.mip_capacity if w in self.dividers]
+        if not keys or wire_diameter is None:
+            return None
+        if wire_diameter in self.mip_capacity and wire_diameter in self.dividers:
+            return wire_diameter
+        closest = min(keys, key=lambda w: abs(w - wire_diameter))
+        if abs(closest - wire_diameter) <= 0.006:
+            return closest
+        return None
+
+    def reference_coil(self, wire_diameter: float) -> Optional[float]:
+        """Smallest coil ID on the divider chart for this wire.
+
+        The MIP chart is one torque per wire, not per inside diameter. That
+        torque is the cycle rating at the smallest ID, where the Wahl factor
+        is highest. A larger ID at the same torque is less stressed.
+        """
+        wire = self.engineering_wire(wire_diameter)
+        if wire is None:
+            return None
+        coils = sorted(self.dividers.get(wire, {}))
+        return coils[0] if coils else None
+
+    def allowable_corrected_stress(self, wire_diameter: float, cycles: int) -> Optional[float]:
+        """Corrected bending stress (psi) at this wire's MIP for ``cycles``.
+
+        20,000 cycles has no MIP column. Its stress is the log interpolation
+        of the 15,000 and 25,000 chart stresses.
+        """
+        wire = self.engineering_wire(wire_diameter)
+        coil = self.reference_coil(wire_diameter)
+        if wire is None or coil is None:
+            return None
+        if cycles == 20000:
+            low = self.allowable_corrected_stress(wire, 15000)
+            high = self.allowable_corrected_stress(wire, 25000)
+            if low is None or high is None:
+                return None
+            span = math.log(25000) - math.log(15000)
+            t = (math.log(20000) - math.log(15000)) / span
+            return low + t * (high - low)
+        mip = self.get_mip_capacity(wire, cycles)
+        if mip is None:
+            return None
+        return corrected_bending_stress_psi(wire, coil, mip)
+
+    def estimated_cycle_life(
+        self, wire_diameter: float, coil_diameter: float, torque_in_lb: float,
+    ) -> Tuple[int, float]:
+        """(cycles rounded to 100, corrected stress psi) at this torque.
+
+        Torque is the inch-pounds on this spring with the door closed
+        (IPPT × turns, split across the springs). Stress is the Wahl-corrected
+        bending stress. Cycles are read off the Canimex MIP chart for this
+        wire by log-interpolating stress between 10k, 15k, 20k, 25k, 50k
+        and 100k. A spring sitting on its 10,000-cycle MIP at the reference
+        coil reads 10,000. Past the 100,000-cycle stress the same slope is
+        extended, capped at one million cycles.
+        """
+        if (
+            not wire_diameter or not coil_diameter or not torque_in_lb
+            or torque_in_lb <= 0 or wire_diameter <= 0
+        ):
+            return (0, 0.0)
+        try:
+            stress = corrected_bending_stress_psi(wire_diameter, coil_diameter, torque_in_lb)
+        except (ValueError, ZeroDivisionError):
+            return (0, 0.0)
+        anchors = []
+        for cycles in CYCLE_LIFE_ANCHORS:
+            allow = self.allowable_corrected_stress(wire_diameter, cycles)
+            if allow:
+                anchors.append((cycles, allow))
+        if len(anchors) < 2:
+            return (0, stress)
+        cycles = _cycles_from_stress(anchors, stress)
+        return (_round_cycle_estimate(cycles), stress)
 
     def sale_engineering_wire(self, wire_diameter: float) -> float:
         """Canimex table key for the BC SKU this wire is actually sold as.
@@ -830,6 +988,9 @@ class SpringCalculatorService:
                 f"and length was recomputed"
             )
 
+        estimated_cycles, corrected_stress = self.estimated_cycle_life(
+            wire_diameter, coil_diameter, mip_required,
+        )
         return SpringResult(
             wire_diameter=wire_diameter,
             coil_diameter=coil_diameter,
@@ -844,6 +1005,8 @@ class SpringCalculatorService:
             drum_model=selected_drum,
             multiplier=multiplier,
             achieved_cycles=achieved,
+            estimated_cycles=estimated_cycles,
+            corrected_stress_psi=round(corrected_stress) if corrected_stress else 0.0,
         )
 
     def calculate_spring_options(

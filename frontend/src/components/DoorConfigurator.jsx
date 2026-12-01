@@ -3880,7 +3880,15 @@ function ReviewStep({ doors, config, onGenerateQuote, onForceGenerate, generateE
                                   </>
                                 )}
                                 <div className="flex justify-between">
-                                  <span className="text-gray-500">Cycles:</span>
+                                  <span className="text-gray-500">Est. cycles:</span>
+                                  <span className="font-medium">
+                                    {item.calculation.springs.estimated_cycles
+                                      ? `~${Number(item.calculation.springs.estimated_cycles).toLocaleString()}`
+                                      : '—'}
+                                  </span>
+                                </div>
+                                <div className="flex justify-between">
+                                  <span className="text-gray-500">Rated:</span>
                                   <span className="font-medium">{item.calculation.springs.cycles?.toLocaleString()}</span>
                                 </div>
                                 <div className="flex justify-between">
@@ -3909,7 +3917,7 @@ function ReviewStep({ doors, config, onGenerateQuote, onForceGenerate, generateE
                                         {idx + 1}. {opt.quantity}× .{Math.round((opt.wire_diameter || 0) * 1000)} × {opt.coil_diameter}"
                                       </span>
                                       <span className="font-mono text-right">
-                                        IPPT {opt.ippt ?? '—'} · {opt.turns} turns · {(opt.cycles || 0).toLocaleString()} · {opt.wire_lb} lb
+                                        IPPT {opt.ippt ?? '—'} · {opt.turns} turns · {opt.estimated_cycles ? `~${Number(opt.estimated_cycles).toLocaleString()} cycles` : (opt.cycles || 0).toLocaleString()} · {opt.wire_lb} lb
                                         {opt.portal_price != null ? ` · $${Number(opt.portal_price).toFixed(2)}` : ' · unpriced'}
                                       </span>
                                     </div>
@@ -3928,6 +3936,9 @@ function ReviewStep({ doors, config, onGenerateQuote, onForceGenerate, generateE
                                   <span className="text-gray-500">Drum Model:</span>
                                   <span className="font-medium font-mono">{item.calculation.drum.model}</span>
                                 </div>
+                                {item.calculation.drum.reason && (
+                                  <p className="text-xs text-gray-500 pt-1">{item.calculation.drum.reason}</p>
+                                )}
                                 <div className="flex justify-between">
                                   <span className="text-gray-500">Offset:</span>
                                   <span className="font-medium">{item.calculation.drum.offset}"</span>
