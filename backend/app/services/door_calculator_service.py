@@ -555,9 +555,100 @@ def spring_rank_key(obj, target_cycles: int, stocked: bool = False):
     )
 
 
+def spring_cycle_estimate(obj) -> dict:
+    """Stress-based cycle life for one spring option.
+
+    A regular spring is stressed at IPPT × turns / quantity: the torque on
+    each spring with the door closed. Duplex uses the same outer 2/3 and
+    inner 1/2 shares the ranker already rates. The shorter life governs.
+    """
+    if isinstance(obj, DoorCalculatorService._DuplexCandidate):
+        obj = obj.selection
+    empty = {"estimated_cycles": 0, "corrected_stress_psi": None}
+    is_duplex = bool(getattr(obj, "is_duplex", False))
+    ippt = getattr(obj, "ippt", None) or 0
+    turns = getattr(obj, "turns", None) or 0
+    if is_duplex:
+        qty = getattr(obj, "quantity", None) or getattr(obj, "spring_quantity", 0) or 0
+        pairs = getattr(obj, "duplex_pairs", 0) or max(1, qty // 2)
+        if not ippt or not turns or not pairs:
+            return empty
+        position = ippt * turns / pairs
+        lives = []
+        outer_cycles, outer_stress = spring_calculator.estimated_cycle_life(
+            obj.wire_diameter, obj.coil_diameter, (2.0 / 3.0) * position,
+        )
+        if outer_cycles:
+            lives.append((outer_cycles, outer_stress))
+        inner_wire = getattr(obj, "inner_wire_diameter", None)
+        if inner_wire:
+            inner_cycles, inner_stress = spring_calculator.estimated_cycle_life(
+                inner_wire,
+                getattr(obj, "inner_coil_diameter", None) or 3.75,
+                0.5 * position,
+            )
+            if inner_cycles:
+                lives.append((inner_cycles, inner_stress))
+        if not lives:
+            return empty
+        cycles, stress = min(lives, key=lambda pair: pair[0])
+        return {"estimated_cycles": cycles, "corrected_stress_psi": round(stress)}
+    mip = getattr(obj, "mip_per_spring", None)
+    qty = getattr(obj, "quantity", None)
+    if qty is None:
+        qty = getattr(obj, "spring_quantity", None)
+    if not mip and ippt and turns and qty:
+        mip = ippt * turns / qty
+    wire = getattr(obj, "wire_diameter", None)
+    coil = getattr(obj, "coil_diameter", None)
+    if not mip or not wire or not coil:
+        return empty
+    cycles, stress = spring_calculator.estimated_cycle_life(wire, coil, mip)
+    return {
+        "estimated_cycles": cycles,
+        "corrected_stress_psi": round(stress) if stress else None,
+    }
+
+
+def attach_cycle_estimate(selection):
+    """Write the stress-based life onto a SpringSelection and its top option."""
+    if selection is None:
+        return None
+    estimate = spring_cycle_estimate(selection)
+    selection.estimated_cycles = estimate["estimated_cycles"]
+    selection.corrected_stress_psi = estimate["corrected_stress_psi"]
+    if selection.alternatives:
+        top = selection.alternatives[0]
+        same = (
+            abs((top.get("wire_diameter") or 0) - (selection.wire_diameter or 0)) < 1e-6
+            and abs((top.get("coil_diameter") or 0) - (selection.coil_diameter or 0)) < 1e-6
+            and top.get("quantity") == selection.quantity
+        )
+        if same:
+            top["estimated_cycles"] = selection.estimated_cycles
+            top["corrected_stress_psi"] = selection.corrected_stress_psi
+        else:
+            # BC resolution sold a different wire than the ranked row.
+            # The first row is the spring that goes on the parts list.
+            selection.alternatives[0] = {
+                **top,
+                "quantity": selection.quantity,
+                "wire_diameter": selection.wire_diameter,
+                "coil_diameter": selection.coil_diameter,
+                "length": round(selection.length, 2),
+                "cycles": selection.cycles,
+                "estimated_cycles": selection.estimated_cycles,
+                "corrected_stress_psi": selection.corrected_stress_psi,
+                "ippt": selection.ippt,
+                "turns": selection.turns,
+            }
+    return selection
+
+
 def spring_option_payload(obj, stocked: bool = False) -> dict:
     """One ranked option for the specs panel and SpringFinder."""
     facts = _candidate_facts(obj)
+    estimate = spring_cycle_estimate(obj)
     payload = {
         "quantity": facts["qty"],
         "wire_diameter": facts["wire"],
@@ -566,6 +657,8 @@ def spring_option_payload(obj, stocked: bool = False) -> dict:
         "ippt": round(facts["ippt"], 2) if facts["ippt"] else None,
         "turns": facts["turns"],
         "cycles": facts["achieved"],
+        "estimated_cycles": estimate["estimated_cycles"],
+        "corrected_stress_psi": estimate["corrected_stress_psi"],
         "wire_lb": round(facts["steel"], 2),
         "portal_price": portal_set_cost(obj),
         "stocked": stocked,
@@ -775,8 +868,11 @@ class SpringSelection:
     # on the primary shaft; the tandem holds the extra spring positions.
     is_tandem: bool = False
     ippt: Optional[float] = None
+    # Stress-based life of this spring (nearest 100). Not the cycle target.
+    estimated_cycles: int = 0
+    corrected_stress_psi: Optional[float] = None
     # Up to three other assemblies that also met the rules, best first.
-    # Each entry has ippt, turns, cycles and wire_lb for the specs panel.
+    # Each entry has ippt, turns, cycles, estimated_cycles and wire_lb.
     alternatives: List[dict] = field(default_factory=list)
 
 
@@ -787,6 +883,8 @@ class DrumSelection:
     offset: float
     cable_diameter: float
     cable_length: float
+    # Why this drum, for the specs panel. Not a customer quote line.
+    reason: str = ""
 
 
 @dataclass
@@ -1228,6 +1326,7 @@ class DoorCalculatorService:
                     ippt=new_ippt,
                     alternatives=springs.alternatives,
                 )
+                springs = attach_cycle_estimate(springs)
 
         # 7. Calculate shaft (spring count drives shaft count). A duplex
         # outer+inner nest occupies one shaft position, so count positions.
@@ -1585,45 +1684,94 @@ class DoorCalculatorService:
             if not eligible_drums:
                 return None
 
-        # Find smallest drum that can handle the effective height and weight
-        # Sort by max_height ascending so we pick the smallest drum that fits
+        # High-lift chart max_height is the tallest DOOR in that drum's table,
+        # not door height plus high lift. Cable capacity is the table cell
+        # (hl_drum_supports, applied above). Comparing door+HL to max_height
+        # rejected D575-120 for a 14' door at 120" HL (168+120=288 > 264)
+        # even though the catalog has that cell.
+        rated_height = height_inches if lift_type == "high" else eff_h
+        if lift_type == "high":
+            cable_length = eff_h + 8
+        elif lift_type == "vertical":
+            cable_length = height_inches + 8
+        else:
+            cable_length = height_inches + 8
+
+        skipped = []
         for drum_name, spec in sorted(eligible_drums, key=lambda x: x[1]["max_height"]):
-            if eff_h <= spec["max_height"] and door_weight <= spec["max_weight"]:
-                # Select cable diameter based on weight
-                cable_diam = spec["cables"][0] if door_weight < spec["max_weight"] * 0.6 else spec["cables"][1]
-
-                # Cable length based on lift type
-                if lift_type == "high":
-                    cable_length = eff_h + 8
-                elif lift_type == "vertical":
-                    cable_length = height_inches + 8
-                else:
-                    cable_length = height_inches + 8
-
-                return DrumSelection(
-                    model=drum_name,
-                    offset=spec["offset"],
-                    cable_diameter=cable_diam,
-                    cable_length=cable_length
+            reasons = []
+            if rated_height > spec["max_height"]:
+                reasons.append(
+                    f"door height {rated_height}\" is past the {spec['max_height']}\" chart"
                 )
+            if door_weight > spec["max_weight"]:
+                reasons.append(
+                    f"{door_weight:.0f} lb exceeds the {spec['max_weight']} lb rating"
+                )
+            if reasons:
+                skipped.append(f"{drum_name} ({'; '.join(reasons)})")
+                continue
+            cable_diam = spec["cables"][0] if door_weight < spec["max_weight"] * 0.6 else spec["cables"][1]
+            return DrumSelection(
+                model=drum_name,
+                offset=spec["offset"],
+                cable_diameter=cable_diam,
+                cable_length=cable_length,
+                reason=self._drum_reason(
+                    drum_name, spec, lift_type, height_inches, eff_h, door_weight, skipped,
+                ),
+            )
 
-        # If no drum found, return largest available for lift type
+        # Nothing is rated for this door. Keep the previous fallback: the
+        # largest charted drum, and say why the smaller ones were skipped.
         if eligible_drums:
             largest = max(eligible_drums, key=lambda x: x[1]["max_height"])
-            if lift_type == "high":
-                cable_length = eff_h + 8
-            elif lift_type == "vertical":
-                cable_length = height_inches + 8
-            else:
-                cable_length = height_inches + 8
+            name, spec = largest
             return DrumSelection(
-                model=largest[0],
-                offset=largest[1]["offset"],
-                cable_diameter=largest[1]["cables"][1],
-                cable_length=cable_length
+                model=name,
+                offset=spec["offset"],
+                cable_diameter=spec["cables"][1],
+                cable_length=cable_length,
+                reason=self._drum_reason(
+                    name, spec, lift_type, height_inches, eff_h, door_weight, skipped,
+                    over_rating=True,
+                ),
             )
 
         return None
+
+    @staticmethod
+    def _drum_reason(
+        drum_name, spec, lift_type, height_inches, eff_h, door_weight, skipped,
+        over_rating=False,
+    ) -> str:
+        """Staff-facing explanation of the drum pick. Not a quote comment."""
+        kind = {
+            "high": "high-lift",
+            "vertical": "vertical-lift",
+            "low_headroom": "standard-lift",
+            "standard": "standard-lift",
+        }.get(lift_type, lift_type)
+        if lift_type == "high":
+            hl = max(0, eff_h - height_inches)
+            covered = f"a {height_inches}\" door with {hl}\" of high lift"
+        elif lift_type == "vertical":
+            covered = f"a {height_inches}\" vertical-lift door"
+        else:
+            covered = f"a {height_inches}\" door"
+        if over_rating:
+            lead = (
+                f"{drum_name} is the largest {kind} drum with chart data for {covered}, "
+                f"and the door ({door_weight:.0f} lb) is over its {spec['max_weight']} lb rating"
+            )
+        else:
+            lead = (
+                f"{drum_name} is the smallest {kind} drum whose chart covers {covered} "
+                f"and whose {spec['max_weight']} lb rating holds this {door_weight:.0f} lb door"
+            )
+        if skipped:
+            return lead + ". Passed over " + "; ".join(skipped) + "."
+        return lead + "."
 
     def _calculate_springs(
         self,
@@ -1824,7 +1972,7 @@ class DoorCalculatorService:
                 f"inner {best.selection.inner_coil_diameter}\"/{best.selection.inner_wire_diameter}\")"
             )
             best.selection.alternatives = options
-            return best.selection
+            return attach_cycle_estimate(best.selection)
         logger.info(
             f"Selected spring: {best.spring_quantity}x "
             f"{best.coil_diameter}\" coil / {best.wire_diameter}\" wire "
@@ -1832,7 +1980,7 @@ class DoorCalculatorService:
             f"{options[0].get('cycles')} cycles)"
         )
         achieved = getattr(best, "achieved_cycles", 0) or best.cycle_life
-        return SpringSelection(
+        return attach_cycle_estimate(SpringSelection(
             quantity=best.spring_quantity,
             coil_diameter=best.coil_diameter,
             wire_diameter=best.wire_diameter,
@@ -1842,7 +1990,7 @@ class DoorCalculatorService:
             galvanized=False,
             ippt=getattr(best, "ippt", None),
             alternatives=options,
-        )
+        ))
 
     def _calculate_springs_from_inventory(
         self,
@@ -1950,10 +2098,13 @@ class DoorCalculatorService:
                     coil_diameter=best.coil_diameter,
                     wire_diameter=best.wire_diameter,
                     length=best.length,
-                    cycles=best.cycle_life,
+                    cycles=best.achieved_cycles or best.cycle_life,
                     turns=best.turns,
                     galvanized=False,
                     is_duplex=False,
+                    ippt=best.ippt,
+                    estimated_cycles=best.estimated_cycles,
+                    corrected_stress_psi=best.corrected_stress_psi,
                 ))
 
             if spring_qty == 2 and not qty_candidates:
@@ -1994,7 +2145,7 @@ class DoorCalculatorService:
             f"{f' + inner {best.inner_coil_diameter}\"/{best.inner_wire_diameter}\"' if best.is_duplex else ''}"
             f" from inventory"
         )
-        return best
+        return attach_cycle_estimate(best)
 
     def _calculate_duplex_springs(
         self,
@@ -2237,7 +2388,7 @@ class DoorCalculatorService:
             f"Inner: {best_inner.wire_diameter}\" wire x 3.75\" coil ({best_inner.length}\")"
         )
 
-        return SpringSelection(
+        return attach_cycle_estimate(SpringSelection(
             quantity=total_qty,
             coil_diameter=best_outer.coil_diameter,
             wire_diameter=best_outer.wire_diameter,
@@ -2252,7 +2403,7 @@ class DoorCalculatorService:
             duplex_pairs=duplex_pairs,
             is_tandem=is_tandem,
             ippt=ippt,
-        )
+        ))
 
     def _calculate_shaft(
         self,
@@ -2361,28 +2512,14 @@ class DoorCalculatorService:
             info = PartNumberService.residential_balance_struts(door_model, width_inches)
             return (info["count"], info["type"])
 
-        # Commercial: Thermalex strutting chart lookup
-        import bisect
-
-        # Find width row: largest breakpoint ≤ width (clamp to first/last)
-        w_idx = bisect.bisect_right(THERMALEX_STRUT_WIDTH_BREAKS, width_inches) - 1
-        w_idx = max(0, min(w_idx, len(THERMALEX_STRUT_WIDTH_BREAKS) - 1))
-
-        # Find height column: largest breakpoint ≤ height (clamp to first/last)
-        h_idx = bisect.bisect_right(THERMALEX_STRUT_HEIGHT_BREAKS, height_inches) - 1
-        h_idx = max(0, min(h_idx, len(THERMALEX_STRUT_HEIGHT_BREAKS) - 1))
-
-        strut_count = THERMALEX_STRUT_TABLE[w_idx][h_idx]
-
-        # Determine strut type entirely by width
-        if width_inches >= 336:      # ≥28' wide → Z struts
-            strut_type = "z"
-        elif width_inches > 216:     # >18' wide → 16ga
-            strut_type = "16ga"
-        else:                        # ≤18' wide → 20ga
-            strut_type = "20ga"
-
-        return (strut_count, strut_type)
+        # Same Thermalex chart the quote uses to sell the struts. Brackets
+        # are "up to" sizes, so a door between two columns rounds up. Flooring
+        # to the previous column made the specs panel lighter than the parts
+        # list (an 18'×14' door was 4 struts here and 5 on the quote), and the
+        # two paths then picked different springs.
+        from app.services.part_number_service import part_number_service
+        info = part_number_service._get_strut_requirements(width_inches, height_inches)
+        return (info["count"], info["type"])
 
     def _calculate_z_strut_combo(self, width_inches: int) -> List[int]:
         """
@@ -2505,6 +2642,8 @@ class DoorCalculatorService:
                 "wire_diameter": calc.springs.wire_diameter if calc.springs else None,
                 "length": calc.springs.length if calc.springs else None,
                 "cycles": calc.springs.cycles if calc.springs else None,
+                "estimated_cycles": calc.springs.estimated_cycles if calc.springs else None,
+                "corrected_stress_psi": calc.springs.corrected_stress_psi if calc.springs else None,
                 "turns": calc.springs.turns if calc.springs else None,
                 "ippt": calc.springs.ippt if calc.springs else None,
                 "is_duplex": calc.springs.is_duplex if calc.springs else False,
@@ -2522,6 +2661,7 @@ class DoorCalculatorService:
                 "offset": calc.drums.offset if calc.drums else None,
                 "cable_diameter": calc.drums.cable_diameter if calc.drums else None,
                 "cable_length": calc.drums.cable_length if calc.drums else None,
+                "reason": calc.drums.reason if calc.drums else None,
             } if calc.drums else None,
             "shaft": {
                 "diameter": calc.shaft.diameter if calc.shaft else None,

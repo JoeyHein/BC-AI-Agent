@@ -253,6 +253,14 @@ class SpringBuilderService:
             "turns": result.turns,
             "spring_quantity": result.spring_quantity,
             "cycle_life": result.achieved_cycles or result.cycle_life,
+            "estimated_cycles": (
+                selection.estimated_cycles if selection and selection.is_duplex
+                else result.estimated_cycles
+            ),
+            "corrected_stress_psi": (
+                selection.corrected_stress_psi if selection and selection.is_duplex
+                else result.corrected_stress_psi
+            ),
             "drum_model": result.drum_model,
             "multiplier": result.multiplier,
             "weight": result.weight,

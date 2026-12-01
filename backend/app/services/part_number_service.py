@@ -222,6 +222,8 @@ class DoorConfiguration:
     # part numbers (bracket height that does not exist, unstocked colour).
     # Quote review reads these. Not a customer-facing comment by itself.
     deviations: List[dict] = field(default_factory=list)
+    # Stress-based spring life for the quote payload. Not a BC line.
+    spring_engineering: Optional[dict] = None
 
 
 # BC item codes for the optional extras above. Each flag maps to a LIST
@@ -2979,7 +2981,62 @@ class PartNumberService:
         )
 
         # Shaft sizing counts shaft positions (a duplex nest is one position).
+        self._record_spring_engineering(
+            config, spring_result, drums,
+            wire_size=wire_size,
+            coil_id=coil_id,
+            spring_length=spring_length,
+            spring_qty=spring_qty,
+            is_duplex=is_duplex,
+            door_weight=door_weight,
+        )
         return parts, positions, is_tandem
+
+    def _record_spring_engineering(
+        self, config, spring_result, drums, *,
+        wire_size, coil_id, spring_length, spring_qty, is_duplex, door_weight,
+    ) -> None:
+        """Staff metadata for the spring that was actually quoted.
+
+        Lives on the parts payload, never on a BC item line or comment.
+        """
+        from app.services.door_calculator_service import spring_cycle_estimate
+
+        class _Quoted:
+            pass
+
+        probe = _Quoted()
+        probe.is_duplex = is_duplex
+        probe.wire_diameter = wire_size
+        probe.coil_diameter = coil_id
+        probe.ippt = getattr(spring_result, "ippt", None)
+        probe.turns = getattr(spring_result, "turns", None)
+        probe.quantity = spring_qty
+        probe.duplex_pairs = getattr(spring_result, "duplex_pairs", 0)
+        probe.inner_wire_diameter = getattr(spring_result, "inner_wire_diameter", None)
+        probe.inner_coil_diameter = getattr(spring_result, "inner_coil_diameter", None)
+        probe.mip_per_spring = None
+        if not is_duplex and probe.ippt and probe.turns and spring_qty:
+            probe.mip_per_spring = probe.ippt * probe.turns / spring_qty
+        estimate = spring_cycle_estimate(probe)
+        config.spring_engineering = {
+            "estimated_cycles": estimate["estimated_cycles"],
+            "corrected_stress_psi": estimate["corrected_stress_psi"],
+            "rated_cycles": getattr(spring_result, "cycles", None),
+            "cycle_target": config.target_cycles,
+            "quantity": spring_qty,
+            "wire_diameter": wire_size,
+            "coil_diameter": coil_id,
+            "length": spring_length,
+            "inner_wire_diameter": probe.inner_wire_diameter if is_duplex else None,
+            "inner_coil_diameter": probe.inner_coil_diameter if is_duplex else None,
+            "drum_model": drums.model if drums else None,
+            "drum_reason": getattr(drums, "reason", None) if drums else None,
+            "door_weight_lb": round(door_weight, 1) if door_weight else None,
+            "ippt": probe.ippt,
+            "turns": probe.turns,
+            "customer_visible": False,
+        }
 
     def _append_winder_lines(
         self,
@@ -5383,4 +5440,5 @@ def get_parts_for_door_config(config_dict: Dict[str, Any], spring_inventory: Opt
     parts = part_number_service.get_parts_for_configuration(config)
     summary = part_number_service.get_part_summary(parts)
     summary["deviations"] = list(config.deviations or [])
+    summary["spring_engineering"] = config.spring_engineering
     return summary

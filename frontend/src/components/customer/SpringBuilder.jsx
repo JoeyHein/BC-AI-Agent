@@ -609,7 +609,8 @@ export default function SpringBuilder() {
                       <ResultRow label="TIPPT" value={calc.ippt} />
                       <ResultRow label="Multiplier" value={calc.multiplier} />
                       <ResultRow label="MIP/Spring" value={calc.mip_per_spring} />
-                      <ResultRow label="Cycles" value={calc.cycle_life?.toLocaleString()} />
+                      <ResultRow label="Est. cycles" value={calc.estimated_cycles ? `~${Number(calc.estimated_cycles).toLocaleString()}` : calc.cycle_life?.toLocaleString()} />
+                      <ResultRow label="Rated cycles" value={calc.cycle_life?.toLocaleString()} />
                       <ResultRow label="Drum" value={calc.drum_model} />
                     </div>
                   </div>
@@ -637,7 +638,7 @@ export default function SpringBuilder() {
                               {idx + 1}. {opt.quantity}× {formatWire(opt.wire_diameter)}" × {coilLabel(opt.coil_diameter)}" × {opt.length}"
                             </div>
                             <div className="font-mono text-gray-500">
-                              IPPT {opt.ippt ?? '—'} · {opt.turns} turns · {(opt.cycles || 0).toLocaleString()} cycles · {opt.wire_lb} lb
+                              IPPT {opt.ippt ?? '—'} · {opt.turns} turns · {opt.estimated_cycles ? `~${Number(opt.estimated_cycles).toLocaleString()}` : (opt.cycles || 0).toLocaleString()} cycles · {opt.wire_lb} lb
                               {opt.portal_price != null ? ` · $${Number(opt.portal_price).toFixed(2)}` : ' · unpriced'}
                             </div>
                           </div>
