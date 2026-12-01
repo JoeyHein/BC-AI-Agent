@@ -1043,6 +1043,229 @@ class WeightRequiredError(Exception):
         )
 
 
+# 2" bracket kits are stocked at 6'6" (code 66) and 7'6" (code 76).
+# Every other track height code is a whole number of feet.
+_HALF_FOOT_TRACK_CODES = {"66": 6 * 12 + 6, "76": 7 * 12 + 6}
+_TRACK_STD_VL_RE = re.compile(
+    r"^TR(?P<size>02|03)-(?P<kind>STD|VL)(?P<mount>BM|AM)-(?P<tail>\d+)$"
+)
+_TRACK_LHR_RE = re.compile(r"^TR(?P<size>02|03)-LHR-(?P<height>\d{2})$")
+
+
+@dataclass(frozen=True)
+class StockedTrackKit:
+    """One unblocked BC track kit, parsed far enough to compare heights."""
+
+    part_number: str
+    size: int
+    kind: str  # standard, vertical, low_headroom
+    mount: Optional[str]  # BM, AM, or None for an LHR kit
+    height_in: int
+    radius: Optional[int]
+
+
+@dataclass(frozen=True)
+class TrackResolution:
+    """Catalog match for a door, or a signal to construct the next whole foot.
+
+    standard_pn is the standard-lift kit. On low headroom it is the companion
+    standard kit and lhr_pn is the LHR kit. Both are None when no unblocked
+    kit covers the door. substituted is True when the requested bracket mount
+    had nothing tall enough and the quote moved to angle mount.
+    """
+
+    standard_pn: Optional[str]
+    lhr_pn: Optional[str]
+    substituted: bool
+
+
+def track_height_inches(code: str) -> Optional[int]:
+    """Inches of track a BC height code covers. Unknown codes are ignored."""
+    if code in _HALF_FOOT_TRACK_CODES:
+        return _HALF_FOOT_TRACK_CODES[code]
+    if len(code) == 2 and code.isdigit():
+        feet = int(code)
+        if 6 <= feet <= 40:
+            return feet * 12
+    return None
+
+
+def parse_stocked_track_kit(number: str) -> Optional[StockedTrackKit]:
+    """Parse a track-kit SKU. Extension kits and hardware are not kits."""
+    number = (number or "").strip().upper()
+    match = _TRACK_STD_VL_RE.match(number)
+    if match:
+        size = int(match.group("size"))
+        kind = "standard" if match.group("kind") == "STD" else "vertical"
+        mount = match.group("mount")
+        tail = match.group("tail")
+        radius = None
+        if kind == "standard" and size == 2:
+            # TR02-STDBM-1215 is 12' high, 15" radius.
+            if len(tail) != 4:
+                return None
+            height_code, radius_code = tail[:2], tail[2:]
+            if radius_code not in {"12", "15"}:
+                return None
+            radius = int(radius_code)
+        elif len(tail) != 2:
+            return None
+        else:
+            height_code = tail
+        height_in = track_height_inches(height_code)
+        if height_in is None:
+            return None
+        return StockedTrackKit(number, size, kind, mount, height_in, radius)
+
+    match = _TRACK_LHR_RE.match(number)
+    if not match:
+        return None
+    height_in = track_height_inches(match.group("height"))
+    if height_in is None:
+        return None
+    return StockedTrackKit(
+        number, int(match.group("size")), "low_headroom", None, height_in, None,
+    )
+
+
+def _item_is_blocked(item: dict) -> bool:
+    flag = item.get("blocked")
+    if isinstance(flag, str):
+        return flag.strip().lower() in {"true", "yes", "all", "1"}
+    return bool(flag)
+
+
+def iter_stocked_track_kits(items: Dict[str, dict]):
+    """Unblocked track kits in the BC item catalog."""
+    for number, item in items.items():
+        if not isinstance(item, dict) or _item_is_blocked(item):
+            continue
+        kit = parse_stocked_track_kit(item.get("number") or number)
+        if kit is not None:
+            yield kit
+
+
+def _radius_matches(kit: StockedTrackKit, radius: Optional[int]) -> bool:
+    # 3" kits, vertical kits, and LHR kits do not encode a radius.
+    return radius is None or kit.radius in (None, radius)
+
+
+def choose_covering_kit(
+    kits,
+    *,
+    size: int,
+    kind: str,
+    mount: Optional[str],
+    radius: Optional[int],
+    door_height_in: int,
+) -> Optional[StockedTrackKit]:
+    """Smallest unblocked kit in this family that is at least the door height."""
+    found = [
+        kit for kit in kits
+        if kit.size == size
+        and kit.kind == kind
+        and kit.mount == mount
+        and kit.height_in >= door_height_in
+        and _radius_matches(kit, radius)
+    ]
+    if not found:
+        return None
+    return min(found, key=lambda kit: (kit.height_in, kit.part_number))
+
+
+def choose_lhr_pair(
+    kits,
+    *,
+    size: int,
+    mount: str,
+    radius: Optional[int],
+    door_height_in: int,
+):
+    """LHR kit plus the standard kit of the same height, mount, and radius.
+
+    Low headroom quotes both lines at one height, so a height counts only
+    when both parts are unblocked. Returns (standard_kit, lhr_kit).
+    """
+    lhr_by_height = {}
+    standard_by_height = {}
+    for kit in kits:
+        if kit.size != size or kit.height_in < door_height_in:
+            continue
+        if kit.kind == "low_headroom":
+            lhr_by_height.setdefault(kit.height_in, kit)
+        elif (
+            kit.kind == "standard"
+            and kit.mount == mount
+            and _radius_matches(kit, radius)
+        ):
+            standard_by_height.setdefault(kit.height_in, kit)
+    common = sorted(set(lhr_by_height) & set(standard_by_height))
+    if not common:
+        return None
+    height = common[0]
+    return standard_by_height[height], lhr_by_height[height]
+
+
+def resolve_stocked_track(
+    items: Dict[str, dict],
+    *,
+    door_height_in: int,
+    track_size: int,
+    lift_type: LiftType,
+    mount_type: TrackMount,
+    radius_inches: Optional[int],
+) -> TrackResolution:
+    """Pick the covering kit from the catalog.
+
+    High lift uses the standard-lift family. The extra rise is a separate
+    extension kit, not a taller base track. Bracket mount falls back to
+    angle mount only when no bracket kit covers the door.
+    """
+    kits = list(iter_stocked_track_kits(items))
+    if lift_type == LiftType.VERTICAL:
+        kind = "vertical"
+    elif lift_type == LiftType.LOW_HEADROOM:
+        kind = "low_headroom"
+    else:
+        kind = "standard"
+
+    def lookup(mount_code: str):
+        if kind == "low_headroom":
+            pair = choose_lhr_pair(
+                kits,
+                size=track_size,
+                mount=mount_code,
+                radius=radius_inches,
+                door_height_in=door_height_in,
+            )
+            if pair is None:
+                return None
+            standard_kit, lhr_kit = pair
+            return standard_kit.part_number, lhr_kit.part_number
+        kit = choose_covering_kit(
+            kits,
+            size=track_size,
+            kind=kind,
+            mount=mount_code,
+            radius=radius_inches,
+            door_height_in=door_height_in,
+        )
+        if kit is None:
+            return None
+        return kit.part_number, None
+
+    requested = "AM" if mount_type == TrackMount.ANGLE else "BM"
+    found = lookup(requested)
+    if found is not None:
+        return TrackResolution(found[0], found[1], substituted=False)
+    if mount_type == TrackMount.BRACKET:
+        found = lookup("AM")
+        if found is not None:
+            return TrackResolution(found[0], found[1], substituted=True)
+        return TrackResolution(None, None, substituted=True)
+    return TrackResolution(None, None, substituted=False)
+
+
 class PartNumberService:
     """
     Service to select appropriate part numbers based on door configuration.
@@ -2087,22 +2310,29 @@ class PartNumberService:
             count = 0
         return {"count": count, "type": "20ga", "weight_per_ft": STRUT_WEIGHT_PER_FT["20ga"]}
 
-    # Available track heights in BC by track size and mount type
-    TRACK_AVAILABILITY = {
-        (3, "BM"): [8, 10, 12, 14, 16],
-        (3, "AM"): [10, 14, 18, 20, 22, 24],
-        (2, "BM"): [7, 8, 9, 10, 12, 14],
-        (2, "AM"): [8],
-    }
-
     def _get_track_parts(self, config: DoorConfiguration) -> List[PartSelection]:
-        """Get track part numbers using actual BC parts.
+        """Get track part numbers from the BC item catalog.
 
-        Respects the user's mount type selection. If the exact height isn't
-        available, steps up to the next available size.  If no larger size
-        exists in the requested mount type, falls back to angle mount.
-        Doors >= 16' (192") always get angle mount.
-        CRAFT series uses TR25 20" radius tracks exclusively.
+        The kit has to cover the door. An unblocked kit at the door's own
+        height is quoted (including the 6'6" and 7'6" 2" bracket kits).
+        The next taller unblocked kit in the same family is used only when
+        that exact height is missing or blocked. Families are 2" and 3",
+        bracket and angle, and standard / vertical / low-headroom. Height
+        is compared in inches, with ``>=`` the door: a 12'0" door matches
+        a 12' kit. Rounding up to the next foot happens only for the
+        fallback part number, when the door is taller than every stocked kit.
+
+        High lift does not grow the base track. The base is the standard-lift
+        kit for the door height; the extra rise is the extension kit from
+        ``_get_highlift_parts`` (rounded up to the next stocked foot).
+
+        Low headroom quotes an LHR kit and a standard kit at the same height,
+        so both have to be unblocked. Bracket mount falls back to angle mount,
+        and records a silent_substitution, only when no bracket kit is tall
+        enough. A 16' door keeps bracket mount when that kit is stocked.
+
+        CRAFT stays on the two TR25 20" radius kits: 7' at 7' and under, and
+        the 8' kit above that. It does not use this catalog lookup.
         """
         mapper = get_bc_mapper()
 
@@ -2119,8 +2349,6 @@ class PartNumberService:
                 part_number=pn, description=desc, quantity=1, category="track"
             )]
 
-        # Round UP to next whole foot for BC part number (track must cover full door height)
-        door_height_feet = math.ceil(config.door_height / 12)
         track_size = int(config.track_thickness) if config.track_thickness else int(
             default_track_thickness(config.door_series, config.door_type)
         )
@@ -2168,47 +2396,62 @@ class PartNumberService:
         lift_type = lift_type_map.get(config.lift_type, LiftType.STANDARD)
         mount_type = TrackMount.ANGLE if config.track_mount == 'angle' else TrackMount.BRACKET
 
-        # Resolve actual part: find the smallest available height >= requested
-        mount_code = "BM" if mount_type == TrackMount.BRACKET else "AM"
-        available = self.TRACK_AVAILABILITY.get((track_size, mount_code), [])
-        valid_heights = [h for h in available if h >= door_height_feet]
+        # Catalog lookup compares inches, so a stocked 12' kit is not skipped
+        # for a 14' kit. Ceil-to-feet is only for a door taller than every
+        # unblocked kit (or when the catalog itself is not loaded).
+        items = getattr(mapper, "bc_items", None) or {}
+        choice = (
+            resolve_stocked_track(
+                items,
+                door_height_in=config.door_height,
+                track_size=track_size,
+                lift_type=lift_type,
+                mount_type=mount_type,
+                radius_inches=radius_inches,
+            )
+            if items
+            else None
+        )
+        if choice is not None and choice.substituted:
+            covering_feet = math.ceil(config.door_height / 12)
+            mount_type = TrackMount.ANGLE
+            config.deviations.append({
+                "kind": "silent_substitution",
+                "field": "trackMount",
+                "from": "bracket",
+                "to": "angle",
+                "reason": (
+                    f"No {track_size}\" bracket track fits a {covering_feet}' door; "
+                    "quoted angle mount."
+                ),
+            })
+            config.track_mount = "angle"
 
-        if valid_heights:
-            # Use the smallest available height that fits
-            part_height = min(valid_heights)
+        if choice is not None and choice.standard_pn:
+            primary_pn = choice.lhr_pn or choice.standard_pn
+            companion_pn = choice.standard_pn if choice.lhr_pn else None
         else:
-            # No bracket mount large enough — fall back to angle mount.
-            # The quote did not ask for this; record it so review can see it.
-            if mount_type == TrackMount.BRACKET:
-                mount_type = TrackMount.ANGLE
-                mount_code = "AM"
-                available = self.TRACK_AVAILABILITY.get((track_size, "AM"), [])
-                valid_heights = [h for h in available if h >= door_height_feet]
-                part_height = min(valid_heights) if valid_heights else door_height_feet
-                config.deviations.append({
-                    "kind": "silent_substitution",
-                    "field": "trackMount",
-                    "from": "bracket",
-                    "to": "angle",
-                    "reason": (
-                        f"No {track_size}\" bracket track fits a {door_height_feet}' door; "
-                        "quoted angle mount."
-                    ),
-                })
-                config.track_mount = "angle"
-            else:
-                part_height = door_height_feet
+            part_height = math.ceil(config.door_height / 12)
+            primary = mapper.get_track_assembly(
+                door_height_feet=part_height,
+                track_size=track_size,
+                lift_type=lift_type,
+                mount_type=mount_type,
+                radius_inches=radius_inches,
+            )
+            primary_pn = primary.part_number
+            companion_pn = None
+            if lift_type == LiftType.LOW_HEADROOM:
+                companion = mapper.get_track_assembly(
+                    door_height_feet=part_height,
+                    track_size=track_size,
+                    lift_type=LiftType.STANDARD,
+                    mount_type=mount_type,
+                    radius_inches=radius_inches,
+                )
+                companion_pn = companion.part_number
 
         mount_label = "ANGLE MOUNT" if mount_type == TrackMount.ANGLE else "BRACKET MOUNT"
-
-        # Get track assembly part number using the resolved height
-        track = mapper.get_track_assembly(
-            door_height_feet=part_height,
-            track_size=track_size,
-            lift_type=lift_type,
-            mount_type=mount_type,
-            radius_inches=radius_inches
-        )
 
         # Build description showing the actual door height and resolved part info
         actual_ft = config.door_height // 12
@@ -2235,23 +2478,16 @@ class PartNumberService:
             )
 
         parts = [PartSelection(
-            part_number=track.part_number,
+            part_number=primary_pn,
             description=track_desc,
             quantity=1,  # Track assembly is sold as a kit (pair)
             category="track"
         )]
 
         # LHR doors need standard track assembly + LHR conversion kit
-        if lift_type == LiftType.LOW_HEADROOM:
-            std_track = mapper.get_track_assembly(
-                door_height_feet=part_height,
-                track_size=track_size,
-                lift_type=LiftType.STANDARD,
-                mount_type=mount_type,
-                radius_inches=radius_inches
-            )
+        if companion_pn:
             parts.insert(0, PartSelection(
-                part_number=std_track.part_number,
+                part_number=companion_pn,
                 description=f"{track_size}\" STANDARD LIFT {mount_label}; {height_display} High, {radius_inches}\"Radius",
                 quantity=1,
                 category="track"
@@ -3505,11 +3741,15 @@ class PartNumberService:
     def _get_highlift_parts(self, config: DoorConfiguration) -> List[PartSelection]:
         """Get high lift extension track kit parts.
 
-        Extension kits are ADDITIONAL line items on top of the standard track assembly.
-        Each kit is sized to the exact high lift footage:
-        - 2" track: TR02-EXT{feet}-00 (1' through 12')
-        - 3" track: TR03-EXT{feet}-00 (2' through 20')
-        Round up HL inches to next whole foot. Qty is always 1.
+        Extension kits are ADDITIONAL line items on top of the standard track
+        assembly. The base track stays at the door height; this kit is the
+        extra rise only.
+
+        Round the requested high lift up to the next whole foot, then clamp
+        to the stocked range. 2" kits are TR02-EXT{feet}-00 for 1' through 12'.
+        3" kits are TR03-EXT{feet}-00 for 2' through 20'. There is no 1' 3"
+        kit, so a 1' high lift on 3" track uses the 2' kit. A request past the
+        longest kit stays on that longest kit. Qty is always 1.
         """
         if config.lift_type != 'high_lift':
             return []
