@@ -917,6 +917,63 @@ def update_quote_price_overrides(
     return saved.as_api()
 
 
+class OperatorPricingUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    margins: Optional[dict] = None
+    costs: Optional[dict] = None
+    name: Optional[str] = None
+    cost_basis: Optional[str] = None
+
+
+@router.get("/operator-pricing/{customer_ref}")
+def get_operator_pricing(
+    customer_ref: str,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Customer-specific operator cost table, margins and computed prices.
+
+    ``customer_ref`` is the BC customer number (C00130) or BC customer GUID.
+    """
+    from app.services.customer_operator_pricing import describe
+    found = describe(db, customer_ref)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No operator pricing rule for this customer")
+    return found
+
+
+@router.put("/operator-pricing/{customer_ref}")
+def update_operator_pricing(
+    customer_ref: str,
+    body: OperatorPricingUpdate,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Monthly review hook: replace the cost table or margins for one customer.
+
+    ``costs`` is ``{part_number: {"cost": 123.45, "source": "..."}}`` and
+    replaces the whole table when sent. Prices are cost / (1 - margin) by
+    OPxx prefix (OP19 LiftMaster, OP20 Nice / Micanan).
+    """
+    from app.services.customer_operator_pricing import save_customer_rule
+    try:
+        saved = save_customer_rule(
+            db,
+            customer_ref,
+            enabled=body.enabled,
+            margins=body.margins,
+            costs=body.costs,
+            name=body.name,
+            cost_basis=body.cost_basis,
+            user_id=current_admin.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    db.commit()
+    logger.info("Operator pricing for %s updated by %s", customer_ref, current_admin.email)
+    return saved
+
+
 @router.get("/by-bc/{bc_customer_id}/profile")
 def get_customer_profile(
     bc_customer_id: str,

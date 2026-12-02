@@ -1,0 +1,316 @@
+{
+  "version": 1,
+  "_help": "Customer-specific operator pricing, applied on portal quotes after BC adds the line. price = cost / (1 - margin/100) by part-number prefix. Update costs from the monthly vendor-sheet review (PUT /api/admin/customers/operator-pricing/{customer}) or by editing this seed file. Operators only; accessories and every other line stay on the BC price lists. No notes are printed on the quote.",
+  "customers": {
+    "C00130": {
+      "name": "We Build Your Shop",
+      "enabled": true,
+      "match": [
+        "C00130",
+        "4636cba3-9cea-f111-84e4-70a8a50c0ce1"
+      ],
+      "margins": {
+        "OP19": 10.0,
+        "OP20": 20.0
+      },
+      "cost_basis": "LiftMaster: Ultralight May 25, 2026 sheet. Nice/Micanan: Nice Jan 1, 2026 list x 0.425. Fallback: BC unit cost.",
+      "updated": "2026-12-02",
+      "costs": {
+        "OP19-01040-00": {
+          "cost": 750.0,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, MH5011UL, 1/2 HP, 115V, 1P, 60 HZ, LH ",
+          "bc_unit_cost": 750
+        },
+        "OP19-01041-00": {
+          "cost": 750.0,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, MH5011UR, 1/2 HP, 115V, 1P, 60 HZ, RH ",
+          "bc_unit_cost": 649
+        },
+        "OP19-01048-00": {
+          "cost": 1350.0,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, RBH751L5R, RH,3/4HP,115/230V,1PH,60Hz",
+          "bc_unit_cost": 1350
+        },
+        "OP19-01050-00": {
+          "cost": 557.87,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "LIFT MASTER, 8500C, RESIDENTIAL JACKSHAFT OPERATOR",
+          "bc_unit_cost": 557.87
+        },
+        "OP19-01056-00": {
+          "cost": 1995.09,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "LIFTMASTER, CRBH751L5R: CW HST RLR-BRK,L5,RH,3/4HP,115/230V,",
+          "bc_unit_cost": 1874.08
+        },
+        "OP19-01068-00": {
+          "cost": 253.77,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 81650,CONTRACTOR SERIES,1/2HP AC CHAIN",
+          "bc_unit_cost": 253.77
+        },
+        "OP19-01069-00": {
+          "cost": 279.59,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 83650-267,PREMIUM,1/2HP AC CHAIN DRIVE",
+          "bc_unit_cost": 279.59
+        },
+        "OP19-01070-00": {
+          "cost": 489.43,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 87504-267, WI-FI DC BELT DRIVE 2000LM ",
+          "bc_unit_cost": 489.43
+        },
+        "OP19-01071-00": {
+          "cost": 1250.0,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, RBH501L5R-MC: HOIST RLR-BRK,L5,1/2HP,1",
+          "bc_unit_cost": 819
+        },
+        "OP19-01072-00": {
+          "cost": 1208.48,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, RBH101L5R RLR-BRK,L5 RH,1HP,115V/230V,",
+          "bc_unit_cost": 1208.48
+        },
+        "OP19-01073-00": {
+          "cost": 340.09,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 84505R , WI-FI DC BELT DRIVE 1500LM LE",
+          "bc_unit_cost": 340.09
+        },
+        "OP19-01078-00": {
+          "cost": 939.0,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "OPERATORS, LIFTMASTER, RBH755L5R HOIST, L5, RH, 3/4HP, 575V,",
+          "bc_unit_cost": 939
+        },
+        "OP19-01081-01": {
+          "cost": 1579.0,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "LIFTMASTER, CRBH753L5R, RH, 3/4 HP, 208/230V/460V, 3PH, CARW",
+          "bc_unit_cost": 1579
+        },
+        "OP19-01082-00": {
+          "cost": 470.0,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "LIFT MASTER, LJ8900W: LT-DUTY JACKSHAFT SECTIONAL DC WI-FI",
+          "bc_unit_cost": 470
+        },
+        "OP19-01085-00": {
+          "cost": 819.92,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 98022MC : MD RJO, DC, BBU, WI-FI, US",
+          "bc_unit_cost": 761
+        },
+        "OP19-01092-00": {
+          "cost": 1819.02,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATORS, LIFTMASTER, CRBH501L5L, HOIST WITH ROLLER BEARING",
+          "bc_unit_cost": 1532.12
+        },
+        "OP19-01099-00": {
+          "cost": 253.52,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 81550, WI-FI 1/2 HP AC BELT DRIVE",
+          "bc_unit_cost": 253.52
+        },
+        "OP19-01105-00": {
+          "cost": 1430.58,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "OPERATORS, LIFTMASTER, RBH103L5R-MC, HOIST, REGULAR-BREAK, L",
+          "bc_unit_cost": 1430.5824
+        },
+        "OP19-01106-00": {
+          "cost": 1177.78,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "OPERATORS, LIFTMASTER, JHDC12X1BMC, JACKSHAFT OPERATOR JHDC ",
+          "bc_unit_cost": 1177.78
+        },
+        "OP19-01107-00": {
+          "cost": 981.0,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATORS, LIFTMASTER, JHDC 700 LBS",
+          "bc_unit_cost": 986.51
+        },
+        "OP19-01108-00": {
+          "cost": 1195.0,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATORS, LIFTMASTER, JHDC12S1BMC, 1200 LBS",
+          "bc_unit_cost": 1188.98
+        },
+        "OP19-01109-00": {
+          "cost": 1490.54,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATORS, LIFTMASTER, JHDC22X1BMC, JACKSHAFT OPERATOR JHDC ",
+          "bc_unit_cost": 1486.6488
+        },
+        "OP19-01113-00": {
+          "cost": 320.14,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 83550",
+          "bc_unit_cost": 320.14
+        },
+        "OP19-01118-00": {
+          "cost": 384.2,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 2220L, BASIC SERIES, 3/4 HP DC CHAIN D",
+          "bc_unit_cost": 312.73
+        },
+        "OP19-01119-00": {
+          "cost": 377.02,
+          "source": "BC unit cost (no vendor sheet cost; check)",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 2420L, BASIC SERIES, 3/4 HP DC BATTERY",
+          "bc_unit_cost": 377.0208
+        },
+        "OP19-01120-00": {
+          "cost": 467.19,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 6580L, PLUS SERIES, 1 HP DC BELT DRIVE",
+          "bc_unit_cost": 395.09
+        },
+        "OP19-01121-00": {
+          "cost": 612.56,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 6690L, PREMIUM SERIES, 1 1/4 HP DC BEL",
+          "bc_unit_cost": 575.536
+        },
+        "OP19-01122-00": {
+          "cost": 751.96,
+          "source": "Ultralight May 25, 2026 sheet",
+          "brand": "LiftMaster",
+          "description": "OPERATOR, LIFTMASTER, 4690L, PREMIUM SERIES, 1 1/4 HP DC BEL",
+          "bc_unit_cost": 581.88
+        },
+        "OP20-01001-00": {
+          "cost": 571.2,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-LHE, 5011, .5 HP, 115V",
+          "bc_unit_cost": 569
+        },
+        "OP20-01002-00": {
+          "cost": 691.9,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-HE, 5011, .5 HP, 115V single ph",
+          "bc_unit_cost": 755.82
+        },
+        "OP20-01011-00": {
+          "cost": 841.93,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO HBE, .75 HP, 208V 3 ph brake",
+          "bc_unit_cost": 920.03
+        },
+        "OP20-01025-00": {
+          "cost": 713.15,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-TE, 5053, .5 HP, 575V 3PH",
+          "bc_unit_cost": 779.01
+        },
+        "OP20-01056-00": {
+          "cost": 861.48,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-HBHE, 7511, 0.75 HP, 115V single ph",
+          "bc_unit_cost": 952.46
+        },
+        "OP20-01066-00": {
+          "cost": 827.9,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-HBHE 5011, 0.5 HP, 115V SINGLE PH",
+          "bc_unit_cost": 904.57
+        },
+        "OP20-01074-00": {
+          "cost": 881.45,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO HBHE 7583 .75hp 208V 3PH",
+          "bc_unit_cost": 963.01
+        },
+        "OP20-01077-00": {
+          "cost": 906.1,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-HBHE, 10011 , 1 HP, 110V SINGLE PH",
+          "bc_unit_cost": 898
+        },
+        "OP20-01080-00": {
+          "cost": 1373.6,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-HHDE 7511 NEMA 4, 0.75 HP, 115V SINGLE",
+          "bc_unit_cost": 1500
+        },
+        "OP20-01086-00": {
+          "cost": 912.48,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-APTB7511, 115V, 1-PH, 3/4 HP",
+          "bc_unit_cost": 867.12
+        },
+        "OP20-01087-00": {
+          "cost": 947.33,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-APTB7583, 208V, 3-PH, 3/4 HP",
+          "bc_unit_cost": 1035.45
+        },
+        "OP20-01088-00": {
+          "cost": 972.4,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-APTB7553, 575V, 3-PH, 3/4 HP",
+          "bc_unit_cost": 1062.5
+        },
+        "OP20-01094-00": {
+          "cost": 1424.18,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-HBHEW, 3/4 HP, 575V 3-PH, NEMA 4/12",
+          "bc_unit_cost": 1562.5
+        },
+        "OP20-02051-00": {
+          "cost": 912.05,
+          "source": "Nice Jan 1, 2026 list x 0.425",
+          "brand": "Nice/Micanan",
+          "description": "MICANAN OPERATOR, PRO-HHDE,7553, 3/4HP 575V 3 PH",
+          "bc_unit_cost": 995.45
+        }
+      }
+    }
+  }
+}
