@@ -716,9 +716,12 @@ def _portal_price_overrides(db):
     return load_price_overrides(db)
 
 
-def _apply_portal_price_overrides(parts, door, settings):
+def _apply_portal_price_overrides(parts, door, settings, bc_customer_id=None, db=None):
     from app.services.quote_price_overrides import apply_door_price_overrides
     apply_door_price_overrides(parts, door, settings)
+    # Customer-specific operator prices (data driven; no note on the quote).
+    from app.services.customer_operator_pricing import apply_customer_operator_pricing
+    apply_customer_operator_pricing(parts, db, bc_customer_id)
 
 
 def _sort_parts_by_category(parts: List[dict]) -> List[dict]:
@@ -1186,7 +1189,7 @@ def _generate_bc_quote_with_items(
             door_parts = get_parts_for_door_config(config_dict, spring_inventory=spring_inventory)
             parts_list = door_parts.get("parts_list", [])
             sorted_parts = _sort_parts_by_category(parts_list)
-            _apply_portal_price_overrides(sorted_parts, door, price_overrides)
+            _apply_portal_price_overrides(sorted_parts, door, price_overrides, bc_customer_id, db)
             part_door_type = config_dict.get("doorType", "residential")
 
             # For aluminum doors, use commercial pricing on everything EXCEPT
@@ -2432,7 +2435,7 @@ def _edit_bc_quote_lines(
             door_parts = get_parts_for_door_config(config_dict, spring_inventory=spring_inventory)
             parts_list = door_parts.get("parts_list", [])
             sorted_parts = _sort_parts_by_category(parts_list)
-            _apply_portal_price_overrides(sorted_parts, door, price_overrides)
+            _apply_portal_price_overrides(sorted_parts, door, price_overrides, bc_customer_id, db)
             part_door_type = config_dict.get("doorType", "residential")
             window_note_emitted = False
 
@@ -2844,6 +2847,7 @@ def _estimate_pricing_locally(
     freight_amount=None,
     province: Optional[str] = None,
     freight_policy: Optional[dict] = None,
+    bc_customer_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Calculate pricing locally without creating a BC quote.
@@ -2936,7 +2940,7 @@ def _estimate_pricing_locally(
             door_parts = get_parts_for_door_config(config_dict, spring_inventory=spring_inventory)
             parts_list = door_parts.get("parts_list", [])
             sorted_parts = _sort_parts_by_category(parts_list)
-            _apply_portal_price_overrides(sorted_parts, door, price_overrides)
+            _apply_portal_price_overrides(sorted_parts, door, price_overrides, bc_customer_id, db)
             part_door_type = config_dict.get("doorType", "residential")
 
             # For aluminum doors, use commercial pricing on everything EXCEPT
@@ -3186,6 +3190,7 @@ def price_preview(
         delivery_type=delivery_type,
         province=_customer_province(db, current_user.bc_customer_id),
         freight_policy=customer_freight_policy(bc_customer),
+        bc_customer_id=current_user.bc_customer_id,
     )
     presented = present_customer_pricing(result)
     return {

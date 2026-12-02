@@ -50,6 +50,7 @@ from app.services.quote_adjustments import (
 )
 from app.services.staff_permissions import has_permission
 from app.services.operator_service import find_operator_by_part_number
+from app.services.customer_operator_pricing import apply_customer_operator_pricing
 from app.integrations.bc.client import bc_client
 from app.api.staff_principal import require_staff
 from app.services.staff_permissions import redact_configurator_quote
@@ -1921,6 +1922,7 @@ def build_bc_quote_from_doors(
             # Sort parts by standard line ordering
             sorted_parts = _sort_parts_by_category(parts_list)
             apply_door_price_overrides(sorted_parts, door, price_overrides)
+            apply_customer_operator_pricing(sorted_parts, db, request.customerId)
 
             # Add door index and type to each part for tracking/pricing
             # For aluminum doors, use commercial pricing on everything EXCEPT
@@ -2961,6 +2963,9 @@ async def get_parts_for_quote(
                 door,
                 price_overrides,
                 emit_notes=False,
+            )
+            apply_customer_operator_pricing(
+                door_parts.get("parts_list") or [], db, request.customerId,
             )
             all_parts.extend(door_parts.get("parts_list", []))
 
