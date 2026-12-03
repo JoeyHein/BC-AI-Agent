@@ -773,7 +773,14 @@ class DoorConfigRequest(BaseModel):
     explicitFields: Optional[List[str]] = None
     targetCycles: int = 10000
     # Measured door weight (lb). Required when doorSeries has no chart.
+    # When set, operator sizing uses it instead of the model weight chart.
     doorWeight: Optional[float] = None
+    # Openings per day for operator duty. Blank uses the sizing setting (40).
+    openingsPerDay: Optional[float] = None
+    # Supply voltage the operator must match, such as "115" or "575".
+    operatorVoltage: Optional[str] = None
+    # Staff may keep an operator the chart rejects. Warn mode is the default.
+    operatorSizingOverride: bool = False
     shaftType: str = "auto"  # 'auto', 'single', 'split'
     includeTopSeal: bool = False  # optional upgrade for commercial doors
     includePusherSprings: bool = False  # optional upgrade: adds TR13-00031-00 + TR13-00032-00
@@ -836,6 +843,8 @@ class QuoteGenerationRequest(BaseModel):
     linePriceOverrides: Optional[List[LinePriceOverride]] = None
     # None uses the province freight rule. Zero waives freight. Negative is rejected.
     freightAmount: Optional[float] = Field(default=None, ge=0)
+    # Quote-level staff override for an operator the sizing chart rejects.
+    operatorSizingOverride: bool = False
 
 
 class DoorCalculationRequest(BaseModel):
@@ -937,6 +946,42 @@ async def get_operator_options(door_type: str):
     """Get operator options for door type, grouped by brand"""
     op_type = "commercial" if door_type == "commercial" else "residential"
     return {"success": True, "data": _get_op_options(op_type)}
+
+
+class OperatorSizingRequest(BaseModel):
+    """One door, in the same inches the configurator already uses."""
+    doorSeries: Optional[str] = None
+    doorType: Optional[str] = None
+    doorWidth: int
+    doorHeight: int
+    liftType: str = "standard"
+    highLiftInches: Optional[int] = None
+    doorWeight: Optional[float] = None
+    openingsPerDay: Optional[float] = None
+    cyclesPerHour: Optional[float] = None
+    operatorVoltage: Optional[str] = None
+
+
+@router.post("/operator-sizing")
+async def size_operators_for_door(
+    request: OperatorSizingRequest,
+    db: Session = Depends(get_db),
+):
+    """Eligible LiftMaster and Nice/Micanan operators for this door.
+
+    The recommended operator is the smallest published model that qualifies.
+    """
+    from app.services.operator_sizing_service import size_door
+    sized = size_door(
+        request,
+        db,
+        openings_per_day=request.openingsPerDay,
+        cycles_per_hour=request.cyclesPerHour,
+        voltage=request.operatorVoltage,
+    )
+    if "Micanan" in sized["brands"]:
+        sized["brands"]["Nice"] = sized["brands"]["Micanan"]
+    return {"success": True, "data": sized}
 
 
 @router.get("/full-config")
@@ -1723,6 +1768,12 @@ def build_bc_quote_from_doors(
     monitor) must catch these and route to manual review.
     """
     staff_line_overrides, freight_override = _authorize_staff_adjustments(request, user)
+    from app.services.operator_sizing_service import enforce_operator_sizing
+    operator_sizing_warnings = enforce_operator_sizing(
+        request.doors,
+        db,
+        override=bool(request.operatorSizingOverride),
+    )
     try:
         # Customer profile fills fields the request left at the system
         # default. Off does nothing. Shadow records the result on the
@@ -2686,6 +2737,7 @@ def build_bc_quote_from_doors(
                 "dropped_price_overrides": dropped_overrides or None,
                 "price_override_warnings": regenerate_warnings or None,
                 "part_warnings": part_warnings if part_warnings else None,
+                "operator_sizing_warnings": operator_sizing_warnings or None,
                 "manual_entry_required": manual_entry_required if manual_entry_required else None,
                 "escalating_margin": escalating_result,
             },

@@ -1,0 +1,1572 @@
+{
+  "version": 1,
+  "settings": {
+    "default_cycles_per_day": 40,
+    "weight_margin_pct": 10,
+    "enforcement": "warn"
+  },
+  "area_columns": [
+    "fiberglass",
+    "steel_24",
+    "steel_22",
+    "steel_20",
+    "steel_18",
+    "steel_16",
+    "insulated_16"
+  ],
+  "area_aliases": {
+    "insulated_steel_24": "steel_20",
+    "insulated_steel_22": "steel_18",
+    "insulated_steel_20": "steel_16",
+    "aluminum": "steel_24",
+    "wood": "steel_22"
+  },
+  "sources": {
+    "liftmaster_comparison_2025": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+    "mh5011u_sell_sheet": "https://devancocanada.com/files/brochures/MH5011U:SellSheet:CommercialDoorOperators.pdf",
+    "micanan_selection_guide": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf"
+  },
+  "operators": [
+    {
+      "id": "lm-tdc7-s",
+      "brand": "LiftMaster",
+      "family": "TDC",
+      "model": "TDC7",
+      "bc_part_numbers": [],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "trolley",
+      "duty": "standard",
+      "lift_types": null,
+      "max_weight_lb": 700,
+      "area_by_class": null,
+      "max_height_ft": 24,
+      "max_width_ft": null,
+      "cycles_per_hour": 20,
+      "cycles_per_day": 90,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false,
+        "max_height_ft": false
+      },
+      "todo": [
+        "hp",
+        "bc_part_numbers"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "2025 LiftMaster commercial comparison chart. The part-number decoder prints 7 = doors up to 700 lb, 12 = 1,200 lb, 22 = 2,200 lb; S = standard duty, X = extended duty. Standard duty is printed as 20 cycles per hour. Extended duty is printed as 30 cycles per hour. Daily figures used here are 90/day standard and 150/day extended, from the sizing brief for this chart. The PDF text layer prints the per-hour duty and the warranty cycle counts (85,000 standard / 130,000 extended), not a separate per-day cell. Horsepower is not printed for MAXUM; hp is TODO, and the 7-series is the 700 lb class the brief calls 1/2 HP. TDC trolley max door height is 24 ft, from the sizing brief for this chart. JDC and RJDC are published at 700 lb sectional only (no 12 or 22 part numbers on the chart). JHDC and TDC 22-series part numbers on the chart are extended duty (X) only. 7-series JHDC/TDC part numbers are standard duty (S) only. No BC part number is in operator_catalog.csv for TDC. TODO: BC part number."
+    },
+    {
+      "id": "lm-tdc12-s",
+      "brand": "LiftMaster",
+      "family": "TDC",
+      "model": "TDC12",
+      "bc_part_numbers": [],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "trolley",
+      "duty": "standard",
+      "lift_types": null,
+      "max_weight_lb": 1200,
+      "area_by_class": null,
+      "max_height_ft": 24,
+      "max_width_ft": null,
+      "cycles_per_hour": 20,
+      "cycles_per_day": 90,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false,
+        "max_height_ft": false
+      },
+      "todo": [
+        "hp",
+        "bc_part_numbers"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "2025 LiftMaster commercial comparison chart. The part-number decoder prints 7 = doors up to 700 lb, 12 = 1,200 lb, 22 = 2,200 lb; S = standard duty, X = extended duty. Standard duty is printed as 20 cycles per hour. Extended duty is printed as 30 cycles per hour. Daily figures used here are 90/day standard and 150/day extended, from the sizing brief for this chart. The PDF text layer prints the per-hour duty and the warranty cycle counts (85,000 standard / 130,000 extended), not a separate per-day cell. Horsepower is not printed for MAXUM; hp is TODO, and the 7-series is the 700 lb class the brief calls 1/2 HP. TDC trolley max door height is 24 ft, from the sizing brief for this chart. JDC and RJDC are published at 700 lb sectional only (no 12 or 22 part numbers on the chart). JHDC and TDC 22-series part numbers on the chart are extended duty (X) only. 7-series JHDC/TDC part numbers are standard duty (S) only. TODO: BC part number."
+    },
+    {
+      "id": "lm-tdc12-x",
+      "brand": "LiftMaster",
+      "family": "TDC",
+      "model": "TDC12X",
+      "bc_part_numbers": [],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "trolley",
+      "duty": "extended",
+      "lift_types": null,
+      "max_weight_lb": 1200,
+      "area_by_class": null,
+      "max_height_ft": 24,
+      "max_width_ft": null,
+      "cycles_per_hour": 30,
+      "cycles_per_day": 150,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false,
+        "max_height_ft": false
+      },
+      "todo": [
+        "hp",
+        "bc_part_numbers"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "2025 LiftMaster commercial comparison chart. The part-number decoder prints 7 = doors up to 700 lb, 12 = 1,200 lb, 22 = 2,200 lb; S = standard duty, X = extended duty. Standard duty is printed as 20 cycles per hour. Extended duty is printed as 30 cycles per hour. Daily figures used here are 90/day standard and 150/day extended, from the sizing brief for this chart. The PDF text layer prints the per-hour duty and the warranty cycle counts (85,000 standard / 130,000 extended), not a separate per-day cell. Horsepower is not printed for MAXUM; hp is TODO, and the 7-series is the 700 lb class the brief calls 1/2 HP. TDC trolley max door height is 24 ft, from the sizing brief for this chart. JDC and RJDC are published at 700 lb sectional only (no 12 or 22 part numbers on the chart). JHDC and TDC 22-series part numbers on the chart are extended duty (X) only. 7-series JHDC/TDC part numbers are standard duty (S) only. TODO: BC part number."
+    },
+    {
+      "id": "lm-tdc22-x",
+      "brand": "LiftMaster",
+      "family": "TDC",
+      "model": "TDC22X",
+      "bc_part_numbers": [],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "trolley",
+      "duty": "extended",
+      "lift_types": null,
+      "max_weight_lb": 2200,
+      "area_by_class": null,
+      "max_height_ft": 24,
+      "max_width_ft": null,
+      "cycles_per_hour": 30,
+      "cycles_per_day": 150,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false,
+        "max_height_ft": false
+      },
+      "todo": [
+        "hp",
+        "bc_part_numbers"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "2025 LiftMaster commercial comparison chart. The part-number decoder prints 7 = doors up to 700 lb, 12 = 1,200 lb, 22 = 2,200 lb; S = standard duty, X = extended duty. Standard duty is printed as 20 cycles per hour. Extended duty is printed as 30 cycles per hour. Daily figures used here are 90/day standard and 150/day extended, from the sizing brief for this chart. The PDF text layer prints the per-hour duty and the warranty cycle counts (85,000 standard / 130,000 extended), not a separate per-day cell. Horsepower is not printed for MAXUM; hp is TODO, and the 7-series is the 700 lb class the brief calls 1/2 HP. TDC trolley max door height is 24 ft, from the sizing brief for this chart. JDC and RJDC are published at 700 lb sectional only (no 12 or 22 part numbers on the chart). JHDC and TDC 22-series part numbers on the chart are extended duty (X) only. 7-series JHDC/TDC part numbers are standard duty (S) only. TODO: BC part number. No standard-duty 22-series part number is printed."
+    },
+    {
+      "id": "lm-jhdc7-s",
+      "brand": "LiftMaster",
+      "family": "JHDC",
+      "model": "JHDC7",
+      "bc_part_numbers": [
+        "OP19-01107-00"
+      ],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "hoist",
+      "duty": "standard",
+      "lift_types": null,
+      "max_weight_lb": 700,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": 20,
+      "cycles_per_day": 90,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false,
+        "max_height_ft": false
+      },
+      "todo": [
+        "hp"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "2025 LiftMaster commercial comparison chart. The part-number decoder prints 7 = doors up to 700 lb, 12 = 1,200 lb, 22 = 2,200 lb; S = standard duty, X = extended duty. Standard duty is printed as 20 cycles per hour. Extended duty is printed as 30 cycles per hour. Daily figures used here are 90/day standard and 150/day extended, from the sizing brief for this chart. The PDF text layer prints the per-hour duty and the warranty cycle counts (85,000 standard / 130,000 extended), not a separate per-day cell. Horsepower is not printed for MAXUM; hp is TODO, and the 7-series is the 700 lb class the brief calls 1/2 HP. TDC trolley max door height is 24 ft, from the sizing brief for this chart. JDC and RJDC are published at 700 lb sectional only (no 12 or 22 part numbers on the chart). JHDC and TDC 22-series part numbers on the chart are extended duty (X) only. 7-series JHDC/TDC part numbers are standard duty (S) only. Catalog OP19-01107-00 is JHDC 700 lb."
+    },
+    {
+      "id": "lm-jhdc12-s",
+      "brand": "LiftMaster",
+      "family": "JHDC",
+      "model": "JHDC12",
+      "bc_part_numbers": [
+        "OP19-01108-00"
+      ],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "hoist",
+      "duty": "standard",
+      "lift_types": null,
+      "max_weight_lb": 1200,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": 20,
+      "cycles_per_day": 90,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false,
+        "max_height_ft": false
+      },
+      "todo": [
+        "hp"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "2025 LiftMaster commercial comparison chart. The part-number decoder prints 7 = doors up to 700 lb, 12 = 1,200 lb, 22 = 2,200 lb; S = standard duty, X = extended duty. Standard duty is printed as 20 cycles per hour. Extended duty is printed as 30 cycles per hour. Daily figures used here are 90/day standard and 150/day extended, from the sizing brief for this chart. The PDF text layer prints the per-hour duty and the warranty cycle counts (85,000 standard / 130,000 extended), not a separate per-day cell. Horsepower is not printed for MAXUM; hp is TODO, and the 7-series is the 700 lb class the brief calls 1/2 HP. TDC trolley max door height is 24 ft, from the sizing brief for this chart. JDC and RJDC are published at 700 lb sectional only (no 12 or 22 part numbers on the chart). JHDC and TDC 22-series part numbers on the chart are extended duty (X) only. 7-series JHDC/TDC part numbers are standard duty (S) only. Catalog OP19-01108-00 display name is JHDC 1200 lb."
+    },
+    {
+      "id": "lm-jhdc12-x",
+      "brand": "LiftMaster",
+      "family": "JHDC",
+      "model": "JHDC12X",
+      "bc_part_numbers": [
+        "OP19-01106-00"
+      ],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "hoist",
+      "duty": "extended",
+      "lift_types": null,
+      "max_weight_lb": 1200,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": 30,
+      "cycles_per_day": 150,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false,
+        "max_height_ft": false
+      },
+      "todo": [
+        "hp"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "2025 LiftMaster commercial comparison chart. The part-number decoder prints 7 = doors up to 700 lb, 12 = 1,200 lb, 22 = 2,200 lb; S = standard duty, X = extended duty. Standard duty is printed as 20 cycles per hour. Extended duty is printed as 30 cycles per hour. Daily figures used here are 90/day standard and 150/day extended, from the sizing brief for this chart. The PDF text layer prints the per-hour duty and the warranty cycle counts (85,000 standard / 130,000 extended), not a separate per-day cell. Horsepower is not printed for MAXUM; hp is TODO, and the 7-series is the 700 lb class the brief calls 1/2 HP. TDC trolley max door height is 24 ft, from the sizing brief for this chart. JDC and RJDC are published at 700 lb sectional only (no 12 or 22 part numbers on the chart). JHDC and TDC 22-series part numbers on the chart are extended duty (X) only. 7-series JHDC/TDC part numbers are standard duty (S) only. Catalog OP19-01106-00 is JHDC12X1BMC."
+    },
+    {
+      "id": "lm-jhdc22-x",
+      "brand": "LiftMaster",
+      "family": "JHDC",
+      "model": "JHDC22X",
+      "bc_part_numbers": [
+        "OP19-01109-00"
+      ],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "hoist",
+      "duty": "extended",
+      "lift_types": null,
+      "max_weight_lb": 2200,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": 30,
+      "cycles_per_day": 150,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false,
+        "max_height_ft": false
+      },
+      "todo": [
+        "hp"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "2025 LiftMaster commercial comparison chart. The part-number decoder prints 7 = doors up to 700 lb, 12 = 1,200 lb, 22 = 2,200 lb; S = standard duty, X = extended duty. Standard duty is printed as 20 cycles per hour. Extended duty is printed as 30 cycles per hour. Daily figures used here are 90/day standard and 150/day extended, from the sizing brief for this chart. The PDF text layer prints the per-hour duty and the warranty cycle counts (85,000 standard / 130,000 extended), not a separate per-day cell. Horsepower is not printed for MAXUM; hp is TODO, and the 7-series is the 700 lb class the brief calls 1/2 HP. TDC trolley max door height is 24 ft, from the sizing brief for this chart. JDC and RJDC are published at 700 lb sectional only (no 12 or 22 part numbers on the chart). JHDC and TDC 22-series part numbers on the chart are extended duty (X) only. 7-series JHDC/TDC part numbers are standard duty (S) only. Catalog OP19-01109-00 is JHDC22X1BMC. The catalog display name says 1200 lb; the chart decoder says 22 = 2,200 lb. This row uses the chart."
+    },
+    {
+      "id": "lm-jdc7-s",
+      "brand": "LiftMaster",
+      "family": "JDC",
+      "model": "JDC7",
+      "bc_part_numbers": [],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "jackshaft",
+      "duty": "standard",
+      "lift_types": null,
+      "max_weight_lb": 700,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": 20,
+      "cycles_per_day": 90,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false,
+        "max_height_ft": false
+      },
+      "todo": [
+        "hp",
+        "bc_part_numbers"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "Chart lists JDC7 only (700 lb sectional; rolling steel 450 lb, insulated rolling 450 lb). TODO: BC part number. Rolling limits are not applied to sectional doors."
+    },
+    {
+      "id": "lm-rjdc7-s",
+      "brand": "LiftMaster",
+      "family": "RJDC",
+      "model": "RJDC7",
+      "bc_part_numbers": [],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "jackshaft",
+      "duty": "standard",
+      "lift_types": null,
+      "max_weight_lb": 700,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": 20,
+      "cycles_per_day": 90,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false,
+        "max_height_ft": false
+      },
+      "todo": [
+        "hp",
+        "bc_part_numbers"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "Chart lists RJDC7 only, same 700 lb sectional rating as JDC7. TODO: BC part number."
+    },
+    {
+      "id": "lm-mh501",
+      "brand": "LiftMaster",
+      "family": "MH",
+      "model": "MH501",
+      "bc_part_numbers": [
+        "OP19-01040-00",
+        "OP19-01041-00"
+      ],
+      "hp": 0.5,
+      "hp_label": "1/2",
+      "operator_type": "hoist",
+      "duty": "medium",
+      "lift_types": [
+        "high_lift",
+        "vertical"
+      ],
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 320,
+        "steel_24": 275,
+        "steel_22": 275,
+        "steel_20": 250,
+        "steel_18": 250,
+        "steel_16": 160,
+        "insulated_steel_24": 250,
+        "insulated_steel_20": 160,
+        "insulated_steel_16": 120,
+        "aluminum": 250,
+        "wood": 250
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": 12,
+      "cycles_per_day": 50,
+      "voltage": "115",
+      "assumed": {},
+      "todo": [
+        "max_height_ft",
+        "max_width_ft"
+      ],
+      "source_url": "https://devancocanada.com/files/brochures/MH5011U:SellSheet:CommercialDoorOperators.pdf",
+      "notes": "MH5011U sell sheet maximum door area (sq ft). Sectional 24-gauge insulated steel is 250. The sheet says it is for high or vertical lift sectional doors, or small rolling doors and grilles, so standard-lift sectionals are not offered. 12 cycles per hour is printed on the sell sheet. Up to 50 cycles is the medium-duty figure on the 2025 comparison chart (12 per hour, up to 50 cycles) for the MH hoist; that daily figure uses the comparison chart as its source. The sizing brief also states max 14 ft high and 22 ft wide. Those two limits are not printed on the 2010 sell sheet or the 2025 comparison chart text, so max_height_ft and max_width_ft stay TODO. Sell-sheet note: on steel insulated doors, a 24-gauge back panel is assumed. Catalog OP19-01040-00 is the left-hand unit and OP19-01041-00 is the right-hand unit."
+    },
+    {
+      "id": "lm-rbh-todo",
+      "brand": "LiftMaster",
+      "family": "RBH",
+      "model": "RBH",
+      "bc_part_numbers": [
+        "OP19-01071-00",
+        "OP19-01048-00",
+        "OP19-01078-00",
+        "OP19-01072-00",
+        "OP19-01105-00"
+      ],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "hoist",
+      "duty": null,
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {},
+      "todo": [
+        "area_by_class",
+        "max_weight_lb",
+        "cycles_per_hour",
+        "cycles_per_day",
+        "hp"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "TODO: RBH area limits are not on the 2025 comparison chart. Do not invent square feet. These catalog parts stay ineligible until a published table is entered."
+    },
+    {
+      "id": "lm-crbh-todo",
+      "brand": "LiftMaster",
+      "family": "CRBH",
+      "model": "CRBH",
+      "bc_part_numbers": [
+        "OP19-01056-00",
+        "OP19-01078-01",
+        "OP19-01081-01",
+        "OP19-01105-01",
+        "OP19-01089-00",
+        "OP19-01092-00"
+      ],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "hoist",
+      "duty": null,
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {},
+      "todo": [
+        "area_by_class",
+        "max_weight_lb",
+        "cycles_per_hour",
+        "cycles_per_day"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "TODO: carwash roller-brake hoist capacity is unpublished. Not offered by the sizer."
+    },
+    {
+      "id": "lm-t501-todo",
+      "brand": "LiftMaster",
+      "family": "T",
+      "model": "T501L5",
+      "bc_part_numbers": [
+        "OP19-01057-00"
+      ],
+      "hp": 0.5,
+      "hp_label": "1/2",
+      "operator_type": "trolley",
+      "duty": null,
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {},
+      "todo": [
+        "max_weight_lb",
+        "area_by_class",
+        "cycles_per_hour",
+        "cycles_per_day"
+      ],
+      "source_url": "https://sites.myamarr.biz/content/dam/amarr/com/us/en/documents/commercial/operators/liftmaster-commercial-operator-comparison-chart/ComparisonChart_LiftMaster_Commercial_2025.pdf",
+      "notes": "Catalog trolley T501L5 is not a MAXUM TDC part number on the 2025 chart. The chart's MT trolley is 310 sq ft and 12 per hour up to 50 cycles, but this row is not that model. TODO: do not copy the MT cell onto T501."
+    },
+    {
+      "id": "mi-pro-lt-05",
+      "brand": "Micanan",
+      "family": "PRO-LT",
+      "model": "PRO-LT",
+      "bc_part_numbers": [],
+      "hp": 0.5,
+      "hp_label": "1/2",
+      "operator_type": "trolley",
+      "duty": "limited",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 310,
+        "steel_24": 280,
+        "steel_22": 250,
+        "steel_20": 225,
+        "steel_18": 185,
+        "steel_16": 150,
+        "insulated_16": 100,
+        "insulated_steel_24": 225,
+        "insulated_steel_22": 185,
+        "insulated_steel_20": 150,
+        "aluminum": 280,
+        "wood": 250
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 25,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Limited duty. Cycles/day are not printed. Assumed 25/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell."
+    },
+    {
+      "id": "mi-pro-t-033",
+      "brand": "Micanan",
+      "family": "PRO-T",
+      "model": "PRO-T",
+      "bc_part_numbers": [],
+      "hp": 0.333,
+      "hp_label": "1/3",
+      "operator_type": "trolley",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 310,
+        "steel_24": 295,
+        "steel_22": 285,
+        "steel_20": 260,
+        "steel_18": 215,
+        "steel_16": 175,
+        "insulated_16": 125,
+        "insulated_steel_24": 260,
+        "insulated_steel_22": 215,
+        "insulated_steel_20": 175,
+        "aluminum": 295,
+        "wood": 285
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [
+        "bc_part_numbers"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart row is PRO-T, TB, APT at 1/3 HP. Continuous-duty commercial belt trolley. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number."
+    },
+    {
+      "id": "mi-pro-t-05",
+      "brand": "Micanan",
+      "family": "PRO-T",
+      "model": "PRO-T",
+      "bc_part_numbers": [
+        "OP20-01025-00"
+      ],
+      "hp": 0.5,
+      "hp_label": "1/2",
+      "operator_type": "trolley",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 400,
+        "steel_24": 365,
+        "steel_22": 350,
+        "steel_20": 320,
+        "steel_18": 280,
+        "steel_16": 250,
+        "insulated_16": 200,
+        "insulated_steel_24": 320,
+        "insulated_steel_22": 280,
+        "insulated_steel_20": 250,
+        "aluminum": 365,
+        "wood": 350
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart row is PRO-T, TB, APT at 1/2 HP. Catalog OP20-01025-00 is PRO-TE 5053, 1/2 HP, 575V. Continuous-duty commercial belt trolley. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell."
+    },
+    {
+      "id": "mi-pro-t-075",
+      "brand": "Micanan",
+      "family": "PRO-T",
+      "model": "PRO-T",
+      "bc_part_numbers": [
+        "OP20-01086-00",
+        "OP20-01087-00",
+        "OP20-01088-00"
+      ],
+      "hp": 0.75,
+      "hp_label": "3/4",
+      "operator_type": "trolley",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 560,
+        "steel_24": 520,
+        "steel_22": 500,
+        "steel_20": 450,
+        "steel_18": 365,
+        "steel_16": 325,
+        "insulated_16": 275,
+        "insulated_steel_24": 450,
+        "insulated_steel_22": 365,
+        "insulated_steel_20": 325,
+        "aluminum": 520,
+        "wood": 500
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart row is PRO-T, TB, APT at 3/4 HP. Catalog PRO-APTB 7511/7583/7553 are the APT units on that row. Continuous-duty commercial belt trolley. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell."
+    },
+    {
+      "id": "mi-pro-t-10",
+      "brand": "Micanan",
+      "family": "PRO-T",
+      "model": "PRO-T",
+      "bc_part_numbers": [],
+      "hp": 1.0,
+      "hp_label": "1",
+      "operator_type": "trolley",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 625,
+        "steel_24": 605,
+        "steel_22": 575,
+        "steel_20": 500,
+        "steel_18": 445,
+        "steel_16": 400,
+        "insulated_16": 310,
+        "insulated_steel_24": 500,
+        "insulated_steel_22": 445,
+        "insulated_steel_20": 400,
+        "aluminum": 605,
+        "wood": 575
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [
+        "bc_part_numbers"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart row is PRO-T, TB, APT at 1 HP. Continuous-duty commercial belt trolley. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number."
+    },
+    {
+      "id": "mi-pro-gt-05",
+      "brand": "Micanan",
+      "family": "PRO-GT",
+      "model": "PRO-GT",
+      "bc_part_numbers": [],
+      "hp": 0.5,
+      "hp_label": "1/2",
+      "operator_type": "trolley",
+      "duty": "industrial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 400,
+        "steel_24": 365,
+        "steel_22": 350,
+        "steel_20": 320,
+        "steel_18": 280,
+        "steel_16": 250,
+        "insulated_16": 200,
+        "insulated_steel_24": 320,
+        "insulated_steel_22": 280,
+        "insulated_steel_20": 250,
+        "aluminum": 365,
+        "wood": 350
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false
+      },
+      "todo": [
+        "bc_part_numbers",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Continuous-duty industrial. Daily cycles are unpublished (not the 100/day belt/hoist assumption) and do not exclude a door. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number. TODO: cycles_per_day."
+    },
+    {
+      "id": "mi-pro-gt-075",
+      "brand": "Micanan",
+      "family": "PRO-GT",
+      "model": "PRO-GT",
+      "bc_part_numbers": [],
+      "hp": 0.75,
+      "hp_label": "3/4",
+      "operator_type": "trolley",
+      "duty": "industrial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 560,
+        "steel_24": 520,
+        "steel_22": 500,
+        "steel_20": 450,
+        "steel_18": 365,
+        "steel_16": 325,
+        "insulated_16": 275,
+        "insulated_steel_24": 450,
+        "insulated_steel_22": 365,
+        "insulated_steel_20": 325,
+        "aluminum": 520,
+        "wood": 500
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false
+      },
+      "todo": [
+        "bc_part_numbers",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Continuous-duty industrial. Daily cycles are unpublished (not the 100/day belt/hoist assumption) and do not exclude a door. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number. TODO: cycles_per_day."
+    },
+    {
+      "id": "mi-pro-gt-10",
+      "brand": "Micanan",
+      "family": "PRO-GT",
+      "model": "PRO-GT",
+      "bc_part_numbers": [],
+      "hp": 1.0,
+      "hp_label": "1",
+      "operator_type": "trolley",
+      "duty": "industrial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 625,
+        "steel_24": 605,
+        "steel_22": 575,
+        "steel_20": 500,
+        "steel_18": 445,
+        "steel_16": 400,
+        "insulated_16": 310,
+        "insulated_steel_24": 500,
+        "insulated_steel_22": 445,
+        "insulated_steel_20": 400,
+        "aluminum": 605,
+        "wood": 575
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false
+      },
+      "todo": [
+        "bc_part_numbers",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Continuous-duty industrial. Daily cycles are unpublished (not the 100/day belt/hoist assumption) and do not exclude a door. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number. TODO: cycles_per_day."
+    },
+    {
+      "id": "mi-pro-gt-15",
+      "brand": "Micanan",
+      "family": "PRO-GT",
+      "model": "PRO-GT",
+      "bc_part_numbers": [],
+      "hp": 1.5,
+      "hp_label": "1-1/2",
+      "operator_type": "trolley",
+      "duty": "industrial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "steel_24": 640,
+        "steel_20": 550,
+        "steel_18": 510,
+        "steel_16": 475,
+        "insulated_16": 380,
+        "insulated_steel_24": 550,
+        "insulated_steel_22": 510,
+        "insulated_steel_20": 475,
+        "aluminum": 640
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false
+      },
+      "todo": [
+        "bc_part_numbers",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Continuous-duty industrial. Daily cycles are unpublished (not the 100/day belt/hoist assumption) and do not exclude a door. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. Lighter-skin cells that were blank on the chart are omitted, not zero. TODO: confirm the blank cells. TODO: BC part number. TODO: cycles_per_day."
+    },
+    {
+      "id": "mi-lhe-05",
+      "brand": "Micanan",
+      "family": "LHE",
+      "model": "LHE501",
+      "bc_part_numbers": [
+        "OP20-01001-00"
+      ],
+      "hp": 0.5,
+      "hp_label": "1/2",
+      "operator_type": "hoist",
+      "duty": "limited",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 320,
+        "steel_24": 290,
+        "steel_22": 275,
+        "steel_20": 250,
+        "steel_18": 200,
+        "steel_16": 160,
+        "insulated_16": 120,
+        "insulated_steel_24": 250,
+        "insulated_steel_22": 200,
+        "insulated_steel_20": 160,
+        "aluminum": 290,
+        "wood": 275
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 25,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart row is PRO-LJ, LH, LHA at 1/2 HP, limited duty. Catalog OP20-01001-00 is PRO-LHE 5011. Limited duty. Cycles/day are not printed. Assumed 25/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell."
+    },
+    {
+      "id": "mi-pro-h-033",
+      "brand": "Micanan",
+      "family": "PRO-H",
+      "model": "PRO-H",
+      "bc_part_numbers": [],
+      "hp": 0.333,
+      "hp_label": "1/3",
+      "operator_type": "hoist",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 310,
+        "steel_24": 295,
+        "steel_22": 285,
+        "steel_20": 260,
+        "steel_18": 215,
+        "steel_16": 175,
+        "insulated_16": 125,
+        "insulated_steel_24": 260,
+        "insulated_steel_22": 215,
+        "insulated_steel_20": 175,
+        "aluminum": 295,
+        "wood": 285
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [
+        "bc_part_numbers"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart row is PRO-J, EJ, H, EH at 1/3 HP. Continuous-duty commercial hoist. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number."
+    },
+    {
+      "id": "mi-pro-h-05",
+      "brand": "Micanan",
+      "family": "PRO-H",
+      "model": "PRO-H",
+      "bc_part_numbers": [],
+      "hp": 0.5,
+      "hp_label": "1/2",
+      "operator_type": "hoist",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 400,
+        "steel_24": 365,
+        "steel_22": 350,
+        "steel_20": 320,
+        "steel_18": 280,
+        "steel_16": 250,
+        "insulated_16": 200,
+        "insulated_steel_24": 320,
+        "insulated_steel_22": 280,
+        "insulated_steel_20": 250,
+        "aluminum": 365,
+        "wood": 350
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [
+        "bc_part_numbers"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart row is PRO-J, EJ, H, EH at 1/2 HP. Continuous-duty commercial hoist. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number. PRO-HE in the catalog is not auto-linked; the name is not the chart row."
+    },
+    {
+      "id": "mi-pro-h-075",
+      "brand": "Micanan",
+      "family": "PRO-H",
+      "model": "PRO-H",
+      "bc_part_numbers": [],
+      "hp": 0.75,
+      "hp_label": "3/4",
+      "operator_type": "hoist",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 560,
+        "steel_24": 520,
+        "steel_22": 500,
+        "steel_20": 450,
+        "steel_18": 365,
+        "steel_16": 325,
+        "insulated_16": 275,
+        "insulated_steel_24": 450,
+        "insulated_steel_22": 365,
+        "insulated_steel_20": 325,
+        "aluminum": 520,
+        "wood": 500
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [
+        "bc_part_numbers"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart row is PRO-J, EJ, H, EH at 3/4 HP. Continuous-duty commercial hoist. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number."
+    },
+    {
+      "id": "mi-pro-h-10",
+      "brand": "Micanan",
+      "family": "PRO-H",
+      "model": "PRO-H",
+      "bc_part_numbers": [],
+      "hp": 1.0,
+      "hp_label": "1",
+      "operator_type": "hoist",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 625,
+        "steel_24": 605,
+        "steel_22": 575,
+        "steel_20": 500,
+        "steel_18": 445,
+        "steel_16": 400,
+        "insulated_16": 310,
+        "insulated_steel_24": 500,
+        "insulated_steel_22": 445,
+        "insulated_steel_20": 400,
+        "aluminum": 605,
+        "wood": 575
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [
+        "bc_part_numbers"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart row is PRO-J, EJ, H, EH at 1 HP. Continuous-duty commercial hoist. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number."
+    },
+    {
+      "id": "mi-pro-hhd-033",
+      "brand": "Micanan",
+      "family": "PRO-HHD",
+      "model": "PRO-HHD",
+      "bc_part_numbers": [],
+      "hp": 0.333,
+      "hp_label": "1/3",
+      "operator_type": "hoist",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 310,
+        "steel_24": 295,
+        "steel_22": 285,
+        "steel_20": 260,
+        "steel_18": 215,
+        "steel_16": 175,
+        "insulated_16": 125,
+        "insulated_steel_24": 260,
+        "insulated_steel_22": 215,
+        "insulated_steel_20": 175,
+        "aluminum": 295,
+        "wood": 285
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [
+        "bc_part_numbers"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart PRO-HHD 1/3 HP. Continuous-duty commercial hoist. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number."
+    },
+    {
+      "id": "mi-pro-hhd-05",
+      "brand": "Micanan",
+      "family": "PRO-HHD",
+      "model": "PRO-HHD",
+      "bc_part_numbers": [],
+      "hp": 0.5,
+      "hp_label": "1/2",
+      "operator_type": "hoist",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 400,
+        "steel_24": 365,
+        "steel_22": 350,
+        "steel_20": 320,
+        "steel_18": 280,
+        "steel_16": 250,
+        "insulated_16": 200,
+        "insulated_steel_24": 320,
+        "insulated_steel_22": 280,
+        "insulated_steel_20": 250,
+        "aluminum": 365,
+        "wood": 350
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [
+        "bc_part_numbers"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart PRO-HHD 1/2 HP. Continuous-duty commercial hoist. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number."
+    },
+    {
+      "id": "mi-pro-hhd-075",
+      "brand": "Micanan",
+      "family": "PRO-HHD",
+      "model": "PRO-HHD",
+      "bc_part_numbers": [],
+      "hp": 0.75,
+      "hp_label": "3/4",
+      "operator_type": "hoist",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 560,
+        "steel_24": 520,
+        "steel_22": 500,
+        "steel_20": 450,
+        "steel_18": 365,
+        "steel_16": 325,
+        "insulated_16": 275,
+        "insulated_steel_24": 450,
+        "insulated_steel_22": 365,
+        "insulated_steel_20": 325,
+        "aluminum": 520,
+        "wood": 500
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [
+        "bc_part_numbers"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart PRO-HHD 3/4 HP. Continuous-duty commercial hoist. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number."
+    },
+    {
+      "id": "mi-pro-hhd-10",
+      "brand": "Micanan",
+      "family": "PRO-HHD",
+      "model": "PRO-HHD",
+      "bc_part_numbers": [],
+      "hp": 1.0,
+      "hp_label": "1",
+      "operator_type": "hoist",
+      "duty": "commercial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 625,
+        "steel_24": 605,
+        "steel_22": 575,
+        "steel_20": 500,
+        "steel_18": 445,
+        "steel_16": 400,
+        "insulated_16": 310,
+        "insulated_steel_24": 500,
+        "insulated_steel_22": 445,
+        "insulated_steel_20": 400,
+        "aluminum": 605,
+        "wood": 575
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 100,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [
+        "bc_part_numbers"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart PRO-HHD 1 HP. Continuous-duty commercial hoist. Cycles/day are not printed. Assumed 100/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number."
+    },
+    {
+      "id": "mi-pro-gh-05",
+      "brand": "Micanan",
+      "family": "PRO-GH",
+      "model": "PRO-GH",
+      "bc_part_numbers": [],
+      "hp": 0.5,
+      "hp_label": "1/2",
+      "operator_type": "hoist",
+      "duty": "industrial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 325,
+        "steel_24": 310,
+        "steel_22": 290,
+        "steel_20": 275,
+        "steel_18": 250,
+        "steel_16": 225,
+        "insulated_16": 175,
+        "insulated_steel_24": 275,
+        "insulated_steel_22": 250,
+        "insulated_steel_20": 225,
+        "aluminum": 310,
+        "wood": 290
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false
+      },
+      "todo": [
+        "bc_part_numbers",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart PRO-GH, GHC at 1/2 HP. Continuous-duty industrial. Daily cycles are unpublished (not the 100/day belt/hoist assumption) and do not exclude a door. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number. TODO: cycles_per_day."
+    },
+    {
+      "id": "mi-pro-gh-075",
+      "brand": "Micanan",
+      "family": "PRO-GH",
+      "model": "PRO-GH",
+      "bc_part_numbers": [],
+      "hp": 0.75,
+      "hp_label": "3/4",
+      "operator_type": "hoist",
+      "duty": "industrial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 480,
+        "steel_24": 445,
+        "steel_22": 420,
+        "steel_20": 390,
+        "steel_18": 320,
+        "steel_16": 275,
+        "insulated_16": 225,
+        "insulated_steel_24": 390,
+        "insulated_steel_22": 320,
+        "insulated_steel_20": 275,
+        "aluminum": 445,
+        "wood": 420
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false
+      },
+      "todo": [
+        "bc_part_numbers",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart PRO-GH, GHC at 3/4 HP. Continuous-duty industrial. Daily cycles are unpublished (not the 100/day belt/hoist assumption) and do not exclude a door. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number. TODO: cycles_per_day."
+    },
+    {
+      "id": "mi-pro-gh-10",
+      "brand": "Micanan",
+      "family": "PRO-GH",
+      "model": "PRO-GH",
+      "bc_part_numbers": [],
+      "hp": 1.0,
+      "hp_label": "1",
+      "operator_type": "hoist",
+      "duty": "industrial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "fiberglass": 650,
+        "steel_24": 590,
+        "steel_22": 550,
+        "steel_20": 500,
+        "steel_18": 400,
+        "steel_16": 325,
+        "insulated_16": 300,
+        "insulated_steel_24": 500,
+        "insulated_steel_22": 400,
+        "insulated_steel_20": 325,
+        "aluminum": 590,
+        "wood": 550
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false
+      },
+      "todo": [
+        "bc_part_numbers",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart PRO-GH, GHC at 1 HP. Continuous-duty industrial. Daily cycles are unpublished (not the 100/day belt/hoist assumption) and do not exclude a door. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number. TODO: cycles_per_day."
+    },
+    {
+      "id": "mi-pro-gh-15",
+      "brand": "Micanan",
+      "family": "PRO-GH",
+      "model": "PRO-GH",
+      "bc_part_numbers": [],
+      "hp": 1.5,
+      "hp_label": "1-1/2",
+      "operator_type": "hoist",
+      "duty": "industrial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "steel_22": 740,
+        "steel_20": 680,
+        "steel_18": 550,
+        "steel_16": 425,
+        "insulated_16": 375,
+        "insulated_steel_24": 680,
+        "insulated_steel_22": 550,
+        "insulated_steel_20": 425,
+        "wood": 740
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false
+      },
+      "todo": [
+        "bc_part_numbers",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart PRO-GH, GHC at 1-1/2 HP. Blank lighter-skin cells are omitted. Continuous-duty industrial. Daily cycles are unpublished (not the 100/day belt/hoist assumption) and do not exclude a door. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number. TODO: cycles_per_day."
+    },
+    {
+      "id": "mi-pro-gh-20",
+      "brand": "Micanan",
+      "family": "PRO-GH",
+      "model": "PRO-GH",
+      "bc_part_numbers": [],
+      "hp": 2.0,
+      "hp_label": "2",
+      "operator_type": "hoist",
+      "duty": "industrial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "steel_20": 660,
+        "steel_18": 620,
+        "steel_16": 560,
+        "insulated_16": 460,
+        "insulated_steel_24": 660,
+        "insulated_steel_22": 620,
+        "insulated_steel_20": 560
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false
+      },
+      "todo": [
+        "bc_part_numbers",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart PRO-GH, GHC at 2 HP. Blank lighter-skin cells are omitted. Continuous-duty industrial. Daily cycles are unpublished (not the 100/day belt/hoist assumption) and do not exclude a door. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number. TODO: cycles_per_day."
+    },
+    {
+      "id": "mi-pro-gh-30",
+      "brand": "Micanan",
+      "family": "PRO-GH",
+      "model": "PRO-GH",
+      "bc_part_numbers": [],
+      "hp": 3.0,
+      "hp_label": "3",
+      "operator_type": "hoist",
+      "duty": "industrial",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": {
+        "steel_20": 910,
+        "steel_18": 870,
+        "steel_16": 830,
+        "insulated_16": 620,
+        "insulated_steel_24": 910,
+        "insulated_steel_22": 870,
+        "insulated_steel_20": 830
+      },
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": false
+      },
+      "todo": [
+        "bc_part_numbers",
+        "cycles_per_day",
+        "area_by_class.insulated_16"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "Chart PRO-GH, GHC at 3 HP. Blank lighter-skin cells are omitted. Continuous-duty industrial. Daily cycles are unpublished (not the 100/day belt/hoist assumption) and do not exclude a door. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell. TODO: BC part number. TODO: cycles_per_day. The 3 HP cell under insulated 16ga was the least sharp on the scan; confirm before relying on 620."
+    },
+    {
+      "id": "mi-pro-gj-todo",
+      "brand": "Micanan",
+      "family": "PRO-GJ",
+      "model": "PRO-GJ",
+      "bc_part_numbers": [],
+      "hp": 0.5,
+      "hp_label": "1/2",
+      "operator_type": "hoist",
+      "duty": "limited",
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": 25,
+      "voltage": null,
+      "assumed": {
+        "cycles_per_day": true
+      },
+      "todo": [
+        "area_by_class"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "TODO: sectional square feet for PRO-GJ were not legible as a full row. Not offered for sectional doors until the cells are entered. Limited duty. Cycles/day are not printed. Assumed 25/day and flagged assumed. Square feet are the sectional columns of the Micanan Commercial Operator Selection Guide (Devanco). Rolling-door columns on that chart are not encoded. TODO: rolling-door square feet. Daily cycles are not printed. LHE and PRO-LT are flagged assumed at 25/day. Belt trolleys (PRO-T / TB / APT) and hoists (PRO-H / PRO-HHD) are flagged assumed at 100/day. Industrial PRO-GT and PRO-GH daily cycles are unpublished and are not used to exclude a door. Insulated doors over 20 ft by 20 ft: consult Devanco, regardless of the cell."
+    },
+    {
+      "id": "mi-pro-he-todo",
+      "brand": "Micanan",
+      "family": "PRO-HE",
+      "model": "PRO-HE",
+      "bc_part_numbers": [
+        "OP20-01002-00"
+      ],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "hoist",
+      "duty": null,
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {},
+      "todo": [
+        "area_by_class",
+        "hp",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "TODO: catalog PRO-HE 5011 is not the same printed name as PRO-H or PRO-GH. Area is unpublished for this part."
+    },
+    {
+      "id": "mi-pro-hbe-todo",
+      "brand": "Micanan",
+      "family": "PRO-HBE",
+      "model": "PRO-HBE",
+      "bc_part_numbers": [
+        "OP20-01011-00"
+      ],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "hoist",
+      "duty": null,
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {},
+      "todo": [
+        "area_by_class",
+        "hp",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "TODO: PRO HBE is not a row on the selection guide under that name. Area unpublished."
+    },
+    {
+      "id": "mi-pro-hbhe-todo",
+      "brand": "Micanan",
+      "family": "PRO-HBHE",
+      "model": "PRO-HBHE",
+      "bc_part_numbers": [
+        "OP20-01056-00",
+        "OP20-01066-00",
+        "OP20-01074-00",
+        "OP20-01077-00",
+        "OP20-01094-00"
+      ],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "hoist",
+      "duty": null,
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {},
+      "todo": [
+        "area_by_class",
+        "hp",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "TODO: PRO-HBHE is not a row on the selection guide under that name. Area unpublished."
+    },
+    {
+      "id": "mi-pro-hhde-todo",
+      "brand": "Micanan",
+      "family": "PRO-HHDE",
+      "model": "PRO-HHDE",
+      "bc_part_numbers": [
+        "OP20-01080-00",
+        "OP20-02051-00"
+      ],
+      "hp": null,
+      "hp_label": null,
+      "operator_type": "hoist",
+      "duty": null,
+      "lift_types": null,
+      "max_weight_lb": null,
+      "area_by_class": null,
+      "max_height_ft": null,
+      "max_width_ft": null,
+      "cycles_per_hour": null,
+      "cycles_per_day": null,
+      "voltage": null,
+      "assumed": {},
+      "todo": [
+        "area_by_class",
+        "hp",
+        "cycles_per_day"
+      ],
+      "source_url": "https://www.devancocanada.com/files/knowledgebases/Micanan%20Commercial%20Operator%20Selection%20Guide.pdf",
+      "notes": "TODO: catalog PRO-HHDE is not auto-mapped to chart PRO-HHD. Area unpublished until the name is confirmed."
+    }
+  ]
+}
