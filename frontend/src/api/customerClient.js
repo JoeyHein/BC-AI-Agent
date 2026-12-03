@@ -215,6 +215,9 @@ export const customerDoorConfigApi = {
   calculateDoor: (config) =>
     customerApiClient.post('/api/door-config/calculate-door', config),
 
+  sizeOperators: (door) =>
+    customerApiClient.post('/api/door-config/operator-sizing', door),
+
   // Get lift type options
   getLiftTypes: () =>
     customerApiClient.get('/api/door-config/lift-types'),

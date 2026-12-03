@@ -179,6 +179,9 @@ export const doorConfigApi = {
   getOperatorOptions: (doorType) =>
     apiClient.get(`/api/door-config/operator-options/${doorType}`),
 
+  sizeOperators: (door) =>
+    apiClient.post('/api/door-config/operator-sizing', door),
+
   // Get dimension constraints
   getDimensionConstraints: (seriesId) =>
     apiClient.get(`/api/door-config/dimension-constraints/${seriesId}`),
@@ -512,6 +515,18 @@ export const chatApi = {
 
 // Settings API
 export const settingsApi = {
+  getOperatorSizing: () =>
+    apiClient.get('/api/admin/operator-sizing'),
+
+  saveOperatorSizing: (document) =>
+    apiClient.put('/api/admin/operator-sizing', document),
+
+  saveOperatorSizingSettings: (settings) =>
+    apiClient.put('/api/admin/operator-sizing/settings', settings),
+
+  resetOperatorSizing: () =>
+    apiClient.post('/api/admin/operator-sizing/reset'),
+
   // Get a specific setting by key
   getSetting: (key) =>
     apiClient.get(`/api/settings/${key}`),
