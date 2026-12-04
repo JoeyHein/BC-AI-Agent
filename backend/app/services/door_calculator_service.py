@@ -316,6 +316,13 @@ def _duplex_fits_on_shaft(
     return required <= shaft_length_inches
 
 
+def _ssc_torsion_fits(door_width_inches: float, installed_length: float, positions: int) -> bool:
+    """Service Spring's torsion-width check (Engineering.checkTorsionWidth):
+    (spring length + turns x wire) x number of springs/nests + 24" must be
+    no wider than the door."""
+    return installed_length * positions + 24 <= door_width_inches
+
+
 def _springs_fit_on_shaft(
     door_width_inches: int,
     spring_length: float,
@@ -2353,6 +2360,36 @@ class DoorCalculatorService:
                     "cycles": min(life_o, life_i),
                 })
 
+        # Service Spring's own wire choice for this nest (65% / 35% MIP
+        # split). Preferred whenever it fits on the shaft so we land on the
+        # same outer/inner wires SSC's Spring Engineering would pick.
+        ssc_combo = None
+        ssc_pick = spring_calculator.ssc_duplex_wires(
+            position_mip, target_cycles, _wires(outer_wires), _wires(inner_wires),
+        )
+        if ssc_pick is not None:
+            s_ow, s_iw = ssc_pick
+            ssc_combo = next(
+                (c for c in combos if c["ow"] == s_ow and c["iw"] == s_iw), None
+            )
+            if ssc_combo is None and s_iw < s_ow:
+                nest = spring_calculator.duplex_nest(
+                    s_ow, s_iw, duplex_pairs, ippt, cone_clearance=CONE_CLEARANCE_IN,
+                )
+                if nest is not None:
+                    life_o = spring_calculator.achieved_cycle_life(
+                        s_ow, position_mip * nest["outer_share"])
+                    life_i = spring_calculator.achieved_cycle_life(
+                        s_iw, position_mip * nest["inner_share"])
+                    if life_o and life_i:
+                        ssc_combo = {
+                            "ow": s_ow, "iw": s_iw,
+                            "ol": nest["outer_length"], "il": nest["inner_length"],
+                            "life_o": life_o, "life_i": life_i,
+                            "cycles": min(life_o, life_i),
+                        }
+                        combos.append(ssc_combo)
+
         if not combos:
             logger.info(
                 f"Duplex {duplex_pairs} nests: no outer/inner pair meets "
@@ -2370,9 +2407,12 @@ class DoorCalculatorService:
             return c["ol"] + (turns or 0) * c["ow"]
 
         is_tandem = False
+        # Single-shaft fit uses Service Spring's torsion-width check
+        # (Engineering.checkTorsionWidth): wound outer length x nests + 24"
+        # must not exceed the door width.
         feasible = [
             c for c in combos
-            if _duplex_fits_on_shaft(shaft_length, _installed(c), duplex_pairs, drum_model)
+            if _ssc_torsion_fits(width_inches, _installed(c), duplex_pairs)
         ]
         if not feasible:
             pairs_primary = (duplex_pairs + 1) // 2
@@ -2387,6 +2427,9 @@ class DoorCalculatorService:
                 return None
             is_tandem = True
             logger.info(f"Duplex {duplex_pairs} nests: only fits on a tandem shaft (last resort)")
+
+        if ssc_combo is not None and ssc_combo in feasible:
+            feasible = [ssc_combo]
 
         # Outer must fatigue first so a break is visible on the outside spring.
         visible = [c for c in feasible if c["life_o"] <= c["life_i"]]

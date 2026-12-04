@@ -533,6 +533,45 @@ class SpringOptions:
 # SPRING CALCULATOR SERVICE
 # ============================================================================
 
+# Service Spring Corp "Spring Engineering" duplex wire rule (calcDuplex):
+# outer takes 65% of a nest's MIP, inner 35%. MIP capacities are SSC's own
+# 10,000-cycle values for its stocked wires; other cycle targets divide the
+# required MIP by SSC's cycles factor. Values read from the SSC engine.
+SSC_DUPLEX_OUTER_SHARE = 0.65
+# Our turns come from Canimex tables rounded to 0.1 (SSC uses unrounded
+# geometry), which can push a nest's MIP up to ~0.4% over SSC's. Allow
+# 0.5% so a wire SSC accepts isn't bumped a size on rounding alone.
+SSC_MIP_ROUNDING_TOLERANCE = 0.005
+SSC_MIP_10K = {
+    0.2253: 270.24, 0.2343: 301.44, 0.2437: 336.41, 0.25: 361.24,
+    0.2625: 413.92, 0.273: 461.78, 0.283: 510.53, 0.289: 541.31,
+    0.295: 573.25, 0.3065: 637.8, 0.3125: 673.24, 0.3195: 716.17,
+    0.331: 790.43, 0.3437: 877.97, 0.3625: 1018.61, 0.375: 1119.66,
+    0.3938: 1283.39, 0.4062: 1399.35, 0.4218: 1554.49, 0.4305: 1645.61,
+    0.4375: 1721.35, 0.4531: 1898.11, 0.4615: 1997.93, 0.4687: 2086.11,
+    0.49: 2361.5, 0.5: 2498.43,
+}
+SSC_CYCLES_FACTOR = {
+    10000: 1.0, 15000: 0.9168, 25000: 0.8218, 50000: 0.7085, 75000: 0.6496,
+    100000: 0.6108, 150000: 0.56, 200000: 0.5265, 250000: 0.5019,
+    300000: 0.4827,
+}
+
+
+def ssc_cycles_factor(cycles: int) -> float:
+    """SSC cycles factor; linear between SSC's listed cycle targets."""
+    keys = sorted(SSC_CYCLES_FACTOR)
+    if cycles <= keys[0]:
+        return SSC_CYCLES_FACTOR[keys[0]]
+    if cycles >= keys[-1]:
+        return SSC_CYCLES_FACTOR[keys[-1]]
+    for lo, hi in zip(keys, keys[1:]):
+        if lo <= cycles <= hi:
+            f = (cycles - lo) / (hi - lo)
+            return SSC_CYCLES_FACTOR[lo] + f * (SSC_CYCLES_FACTOR[hi] - SSC_CYCLES_FACTOR[lo])
+    return 1.0
+
+
 class SpringCalculatorService:
     """
     Spring calculator using exact Canimex methodology.
@@ -850,8 +889,28 @@ class SpringCalculatorService:
         drum_data = self.vl_drum_multipliers[drum_model]
         table = drum_data["table"]
 
-        closest_height = min(table.keys(), key=lambda h: abs(h - door_height))
-        multiplier, turns = table[closest_height]
+        # Round UP to the next tabulated height (more turns, never fewer),
+        # like the HL lookup. Below the drum's first row, extrapolate turns
+        # down along the drum's own table: nearest-row clamping put a 16'
+        # door on the 1350-336's 18' row (14.0 turns vs Service Spring's
+        # 13.28; the extrapolation gives 13.3).
+        heights = sorted(table)
+        if door_height < heights[0]:
+            h0 = heights[0]
+            h1 = min(heights, key=lambda h: abs(h - (h0 + 24)))
+            m0, t0 = table[h0]
+            if h1 > h0:
+                slope = (table[h1][1] - t0) / (h1 - h0)
+                turns = math.ceil((t0 - slope * (h0 - door_height)) * 10 - 1e-9) / 10
+                return (drum_model, m0, max(turns, 0.0))
+            return (drum_model, m0, t0)
+        row = next((h for h in heights if h >= door_height), None)
+        if row is None:
+            logger.warning(
+                f"{drum_model}: {door_height}\" vertical lift is past the drum's data"
+            )
+            return None
+        multiplier, turns = table[row]
         return (drum_model, multiplier, turns)
 
     def calculate_spring(
@@ -1403,6 +1462,37 @@ class SpringCalculatorService:
             "ippt": round(ippt, 2),
             "target_cycles": target_cycles,
         }
+
+    def ssc_duplex_wires(
+        self,
+        position_mip: float,
+        target_cycles: int,
+        outer_wires,
+        inner_wires,
+    ) -> Optional[Tuple[float, float]]:
+        """Pick a duplex nest's wires the way Service Spring's Spring
+        Engineering does (calcDuplex): the outer carries 65% and the inner
+        35% of the nest's MIP; each is the lightest stocked wire whose
+        10k-cycle MIP covers its share divided by SSC's cycles factor.
+
+        ``position_mip`` is the MIP of one nest (IPPT x turns / nests).
+        Returns (outer, inner) from the given wire lists, or None.
+        """
+        factor = ssc_cycles_factor(target_cycles)
+        need = position_mip / factor
+
+        def _first(wires, share):
+            for w in sorted(set(wires)):
+                cap = SSC_MIP_10K.get(round(w, 4))
+                if cap is not None and cap * (1 + SSC_MIP_ROUNDING_TOLERANCE) >= need * share:
+                    return w
+            return None
+
+        ow = _first(outer_wires, SSC_DUPLEX_OUTER_SHARE)
+        iw = _first(inner_wires, 1.0 - SSC_DUPLEX_OUTER_SHARE)
+        if ow is None or iw is None:
+            return None
+        return ow, iw
 
     def duplex_nest(
         self,

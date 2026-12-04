@@ -101,3 +101,52 @@ class TestSscDuplex28x20HighLift:
         assert sel.duplex_pairs == 6
         _assert_close(sel.wire_diameter, sel.length, 0.3625, 38.25)
         _assert_close(sel.inner_wire_diameter, sel.inner_length, 0.2955, 37.25)
+
+
+# --- Service Spring engine, ten-door check (2026-12-04) ---------------------
+# Expected wires/turns come from running Service Spring's own Spring
+# Engineering engine (decompiled app, module 3298) on these exact inputs.
+import pytest as _pytest
+
+from app.services.door_calculator_service import door_calculator as _dc, _ssc_torsion_fits
+from app.services.spring_calculator_service import spring_calculator as _sc, ssc_cycles_factor
+
+_SSC_DUPLEX = [
+    # (weight, height, width, hl, drum, cycles, nests, ssc outer, ssc inner, ssc outer length)
+    (1341, 240, 288, 72, "D800-120", 25000, 4, 0.4062, 0.3195, 57.25),
+    (644, 192, 192, 72, "D575-120", 25000, 2, 0.3625, 0.295, 51.0),
+    (856, 192, 192, 36, "D525-54", 10000, 2, 0.3625, 0.283, 41.0),
+    (856, 192, 192, 0, "1100-216", 10000, 2, 0.4062, 0.331, 51.0),
+    (1738, 240, 288, 0, "D800-384", 10000, 4, 0.3938, 0.3125, 35.25),
+    (1108, 192, 240, 0, "1350-336", 25000, 4, 0.375, 0.3065, 54.25),
+]
+
+
+@_pytest.mark.parametrize("lb,h,w,hl,drum,cyc,nests,ow,iw,ol", _SSC_DUPLEX)
+def test_duplex_wires_match_service_spring(lb, h, w, hl, drum, cyc, nests, ow, iw, ol):
+    s = _dc._calculate_duplex_springs(lb, h, cyc, 15, None, nests, drum, hl, w)
+    assert s is not None
+    assert s.wire_diameter == ow
+    assert s.inner_wire_diameter == iw
+    # Lengths: our Canimex-divider nest vs SSC's own rate model, within 1.5"
+    assert abs(s.length - ol) <= 1.5
+
+
+def test_ssc_cycles_factor():
+    assert ssc_cycles_factor(10000) == 1.0
+    assert ssc_cycles_factor(25000) == 0.8218
+    assert 0.8218 > ssc_cycles_factor(30000) > 0.7085
+
+
+def test_vertical_drum_below_table_extrapolates_not_clamps():
+    # SSC: 1350-336 at 16' vertical = 13.28 turns (table starts at 18' = 14.0)
+    drum, mult, turns = _sc.get_drum_data(192, 15, "1350-336")
+    assert turns == 13.3
+    # In-table heights round up to the next row
+    assert _sc.get_drum_data(216, 15, "1350-336")[2] == 14.0
+
+
+def test_ssc_torsion_width_rule():
+    # (wound length) x nests + 24" <= door width
+    assert _ssc_torsion_fits(288, 62.36, 4)
+    assert not _ssc_torsion_fits(240, 59.23, 4)
