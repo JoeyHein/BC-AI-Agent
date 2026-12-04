@@ -555,12 +555,58 @@ def spring_rank_key(obj, target_cycles: int, stocked: bool = False):
     )
 
 
+# Regular springs longer than this carry a quote warning.
+_DUPLEX_FALLBACK_LENGTH = 60.0
+
+
+def _duplex_only_if_needed(candidates, target_cycles: int):
+    """Drop duplex options when a regular spring layout already works:
+    meets ``target_cycles`` and is no longer than 60"."""
+    def _is_duplex(c):
+        if isinstance(c, DoorCalculatorService._DuplexCandidate):
+            return True
+        return bool(getattr(c, "is_duplex", False))
+
+    regular_ok = False
+    for c in candidates:
+        if _is_duplex(c):
+            continue
+        facts = _candidate_facts(c)
+        if facts["achieved"] >= target_cycles and facts["length"] <= _DUPLEX_FALLBACK_LENGTH:
+            regular_ok = True
+            break
+    if regular_ok:
+        candidates = [c for c in candidates if not _is_duplex(c)]
+    # Prefer anything that meets the target without the 60" warning
+    # (e.g. 4 duplex nests at 40" over 2 nests at 75").
+    short = [
+        c for c in candidates
+        if _candidate_facts(c)["achieved"] >= target_cycles
+        and _candidate_facts(c)["length"] <= _DUPLEX_FALLBACK_LENGTH
+    ]
+    return short or candidates
+
+
+def _duplex_shares(obj, positions: int, ippt: float):
+    """Outer/inner share of a nest's torque, by rate (same as sizing)."""
+    inner_wire = getattr(obj, "inner_wire_diameter", None)
+    if inner_wire and ippt and positions:
+        nest = spring_calculator.duplex_nest(
+            obj.wire_diameter, inner_wire, positions, ippt,
+            outer_coil=obj.coil_diameter or 6.0,
+            inner_coil=getattr(obj, "inner_coil_diameter", None) or 3.75,
+        )
+        if nest:
+            return nest["outer_share"], nest["inner_share"]
+    return 0.6, 0.4
+
+
 def spring_cycle_estimate(obj) -> dict:
     """Stress-based cycle life for one spring option.
 
     A regular spring is stressed at IPPT × turns / quantity: the torque on
-    each spring with the door closed. Duplex uses the same outer 2/3 and
-    inner 1/2 shares the ranker already rates. The shorter life governs.
+    each spring with the door closed. In a duplex nest the outer and inner
+    share the position torque by rate (duplex_nest). The shorter life governs.
     """
     if isinstance(obj, DoorCalculatorService._DuplexCandidate):
         obj = obj.selection
@@ -574,9 +620,10 @@ def spring_cycle_estimate(obj) -> dict:
         if not ippt or not turns or not pairs:
             return empty
         position = ippt * turns / pairs
+        outer_share, inner_share = _duplex_shares(obj, pairs, ippt)
         lives = []
         outer_cycles, outer_stress = spring_calculator.estimated_cycle_life(
-            obj.wire_diameter, obj.coil_diameter, (2.0 / 3.0) * position,
+            obj.wire_diameter, obj.coil_diameter, outer_share * position,
         )
         if outer_cycles:
             lives.append((outer_cycles, outer_stress))
@@ -585,7 +632,7 @@ def spring_cycle_estimate(obj) -> dict:
             inner_cycles, inner_stress = spring_calculator.estimated_cycle_life(
                 inner_wire,
                 getattr(obj, "inner_coil_diameter", None) or 3.75,
-                0.5 * position,
+                inner_share * position,
             )
             if inner_cycles:
                 lives.append((inner_cycles, inner_stress))
@@ -676,7 +723,7 @@ def spring_option_payload(obj, stocked: bool = False) -> dict:
 
 # Duplex shaft positions to try. Each position is one 6" outer + one 3-3/4"
 # inner nested together; positions must be even so they split evenly LH/RH.
-DUPLEX_POSITION_COUNTS = (2, 4, 6)
+DUPLEX_POSITION_COUNTS = (2, 4, 6, 8)
 
 DRUM_TABLE = {
     # Standard Lift Drums
@@ -1254,6 +1301,11 @@ class DoorCalculatorService:
                     f"Spring length ({math.ceil(springs.length)}\") exceeds maximum practical length ({MAX_SPRING_LENGTH}\"). "
                     f"Consider fewer cycles or contact office for custom quote."
                 )
+            if springs.is_tandem:
+                warnings.append(
+                    "TANDEM SHAFT: no single-shaft spring layout fits this door. "
+                    "Office to review before quoting."
+                )
             if springs.wire_diameter > MAX_WIRE_SIZE:
                 warnings.append(
                     f"Wire size ({springs.wire_diameter}\") exceeds standard maximum ({MAX_WIRE_SIZE}\"). "
@@ -1287,6 +1339,10 @@ class DoorCalculatorService:
                     f"is not available in standard inventory for {target_cycles:,} cycles. "
                     f"Contact office for custom spring quote."
                 )
+            elif springs.is_duplex:
+                # Duplex wires were picked from sellable SKUs only, and a
+                # single-spring re-size here would break the nest math.
+                pass
             elif resolved_wire != springs.wire_diameter or resolved_coil != springs.coil_diameter:
                 # A different SKU at the original length is the wrong spring.
                 # Recompute length, IPPT and cycles for the wire we sell.
@@ -1323,6 +1379,7 @@ class DoorCalculatorService:
                     inner_wire_diameter=springs.inner_wire_diameter,
                     inner_length=springs.inner_length,
                     duplex_pairs=springs.duplex_pairs,
+                    is_tandem=springs.is_tandem,
                     ippt=new_ippt,
                     alternatives=springs.alternatives,
                 )
@@ -1725,7 +1782,12 @@ class DoorCalculatorService:
         # Nothing is rated for this door. Keep the previous fallback: the
         # largest charted drum, and say why the smaller ones were skipped.
         if eligible_drums:
-            largest = max(eligible_drums, key=lambda x: x[1]["max_height"])
+            # Prefer a drum whose chart covers the height, then the highest
+            # weight rating (PR #23: D800-120 over D6375-164 on an
+            # overweight 20' high-lift door; fewer turns, shorter springs).
+            height_ok = [(n, sp) for n, sp in eligible_drums if rated_height <= sp["max_height"]]
+            pool = height_ok or eligible_drums
+            largest = max(pool, key=lambda x: (x[1]["max_weight"], x[1]["max_height"]))
             name, spec = largest
             return DrumSelection(
                 model=name,
@@ -1927,6 +1989,20 @@ class DoorCalculatorService:
             # adapter rather than reshaping the sort_key.
             all_candidates.append(self._DuplexCandidate(duplex))
 
+        # Tandem is a last resort: drop tandem duplex packs whenever any
+        # single-shaft layout (another nest count or regular springs) exists.
+        _non_tandem = [
+            c for c in all_candidates
+            if not (isinstance(c, self._DuplexCandidate) and c.selection.is_tandem)
+        ]
+        if _non_tandem:
+            all_candidates = _non_tandem
+
+        # Duplex is a fallback, not a price play. When a regular layout
+        # meets the cycle target on one shaft without the 60" length
+        # warning, quote that; otherwise duplex competes on the ranker.
+        all_candidates = _duplex_only_if_needed(all_candidates, target_cycles)
+
         # A light residential door that already has a one- or two-spring
         # option does not get a duplex. A duplex that only "meets" 10k
         # because its cycle field was the request, not the real life, was
@@ -2127,6 +2203,12 @@ class DoorCalculatorService:
             if duplex is not None:
                 all_candidates.append(duplex)
 
+        # Tandem only as a last resort (see _calculate_springs).
+        _non_tandem = [c for c in all_candidates if not getattr(c, "is_tandem", False)]
+        if _non_tandem:
+            all_candidates = _non_tandem
+        all_candidates = _duplex_only_if_needed(all_candidates, target_cycles)
+
         if not all_candidates:
             return None
 
@@ -2166,8 +2248,12 @@ class DoorCalculatorService:
         Duplex springs have a 6" outer coil with a 3-3/4" inner coil nested inside.
         Each shaft position provides torque from both springs combined.
 
-        For N duplex pairs: total_springs = N * 2 (N outer + N inner).
-        The load is distributed across all springs equally using Canimex formulas.
+        Sized like Service Spring's Spring Engineering: each nest's outer
+        and inner share the position's torque by rate (see
+        SpringCalculatorService.duplex_nest), inner 1" shorter than outer.
+        ``duplex_pairs`` counts nests (= SSC "Number of Springs"), half LH
+        and half RH; total springs = 2 x nests. This is the same count the
+        parts, pricing and ship-weight paths already use.
 
         Args:
             door_weight: Door weight in lbs
@@ -2210,7 +2296,6 @@ class DoorCalculatorService:
         outer_wires = [w for w in outer_wires if _spring_sellable(normalize_wire_diameter(float(w)), 6.0)]
         inner_wires = [w for w in inner_wires if _spring_sellable(normalize_wire_diameter(float(w)), 3.75)]
 
-        # Calculate what each spring needs to handle
         drum_data = spring_calculator.get_drum_data(
             height_inches, track_radius, drum_model,
             high_lift_inches=high_lift_inches, low_headroom=low_headroom,
@@ -2220,190 +2305,119 @@ class DoorCalculatorService:
 
         drum_model, multiplier, turns = drum_data
         ippt = spring_calculator.calculate_ippt(multiplier, door_weight)
-        # Each duplex position is one outer + one inner. The outer carries
-        # 2/3 of that position's MIP and the inner 1/2 (Canimex duplex note —
-        # the extra margin is deliberate). Equal-splitting MIP / (2 × pairs)
-        # let an outer through that was over its share.
+        # One nest per shaft position. Torque per position is shared by the
+        # outer and inner in proportion to their rates (duplex_nest), the
+        # same way Service Spring's Spring Engineering sizes a duplex.
         position_mip = spring_calculator.calculate_mip(ippt, turns, duplex_pairs)
-        outer_mip_limit = (2.0 / 3.0) * position_mip
-        inner_mip_limit = 0.5 * position_mip
 
-        # Find viable outer springs (6" coil)
-        outer_candidates = []
-        for wire_str in outer_wires:
-            try:
-                wire_diam = normalize_wire_diameter(float(wire_str))
-            except (ValueError, TypeError):
-                continue
-            mip_cap = spring_calculator.get_mip_capacity(wire_diam, target_cycles)
-            if mip_cap and mip_cap >= outer_mip_limit:
-                result = spring_calculator.calculate_spring(
-                    door_weight=door_weight,
-                    door_height=height_inches,
-                    track_radius=track_radius,
-                    spring_qty=total_qty,
-                    wire_diameter=wire_diam,
-                    coil_diameter=6.0,
-                    target_cycles=target_cycles,
-                    drum_model=drum_model,
-                    high_lift_inches=high_lift_inches,
-                    low_headroom=low_headroom,
-                )
-                if result:
-                    sold_cap = spring_calculator.get_mip_capacity(result.wire_diameter, target_cycles)
-                    if sold_cap and sold_cap >= outer_mip_limit:
-                        outer_candidates.append(result)
+        def _wires(raw):
+            out = []
+            for w in raw:
+                try:
+                    wd = normalize_wire_diameter(float(w))
+                except (ValueError, TypeError):
+                    continue
+                if wd not in out:
+                    out.append(wd)
+            return sorted(out)
 
-        # Find viable inner springs (3.75" coil)
-        inner_candidates = []
-        for wire_str in inner_wires:
-            try:
-                wire_diam = normalize_wire_diameter(float(wire_str))
-            except (ValueError, TypeError):
-                continue
-            mip_cap = spring_calculator.get_mip_capacity(wire_diam, target_cycles)
-            if mip_cap and mip_cap >= inner_mip_limit:
-                result = spring_calculator.calculate_spring(
-                    door_weight=door_weight,
-                    door_height=height_inches,
-                    track_radius=track_radius,
-                    spring_qty=total_qty,
-                    wire_diameter=wire_diam,
-                    coil_diameter=3.75,
-                    target_cycles=target_cycles,
-                    drum_model=drum_model,
-                    high_lift_inches=high_lift_inches,
-                    low_headroom=low_headroom,
-                )
-                if result:
-                    sold_cap = spring_calculator.get_mip_capacity(result.wire_diameter, target_cycles)
-                    if sold_cap and sold_cap >= inner_mip_limit:
-                        inner_candidates.append(result)
-
-        if not outer_candidates or not inner_candidates:
-            return None
-
-        # Cones require the inner spring to assemble inside the outer with at
-        # least 1" of clearance, so inner.length must be <= outer.length - 1.
-        # Pick the (outer, inner) pair that minimises outer length while
-        # honoring the constraint, with the longest feasible inner (closest
-        # to outer - 1") as a balance preference.
         CONE_CLEARANCE_IN = 1.0
-        valid_pairs = []
-        for outer in outer_candidates:
-            feasible_inners = [
-                i for i in inner_candidates if i.length <= outer.length - CONE_CLEARANCE_IN
-            ]
-            if not feasible_inners:
+        combos = []
+        for ow in _wires(outer_wires):
+            cap_o = spring_calculator.get_mip_capacity(ow, target_cycles)
+            if not cap_o:
                 continue
-            best_inner_for_outer = max(feasible_inners, key=lambda i: i.length)
-            valid_pairs.append((outer, best_inner_for_outer))
+            for iw in _wires(inner_wires):
+                if iw >= ow:
+                    continue  # inner is the lighter wire
+                cap_i = spring_calculator.get_mip_capacity(iw, target_cycles)
+                if not cap_i:
+                    continue
+                nest = spring_calculator.duplex_nest(
+                    ow, iw, duplex_pairs, ippt, cone_clearance=CONE_CLEARANCE_IN,
+                )
+                if nest is None:
+                    continue
+                mip_o = position_mip * nest["outer_share"]
+                mip_i = position_mip * nest["inner_share"]
+                if cap_o < mip_o or cap_i < mip_i:
+                    continue
+                life_o = spring_calculator.achieved_cycle_life(ow, mip_o)
+                life_i = spring_calculator.achieved_cycle_life(iw, mip_i)
+                if not life_o or not life_i:
+                    continue
+                combos.append({
+                    "ow": ow, "iw": iw,
+                    "ol": nest["outer_length"], "il": nest["inner_length"],
+                    "life_o": life_o, "life_i": life_i,
+                    "cycles": min(life_o, life_i),
+                })
 
-        if not valid_pairs:
+        if not combos:
             logger.info(
-                f"Duplex {duplex_pairs} pairs: no (outer, inner) pair with "
-                f"inner ≥ 1\" shorter than outer at {target_cycles} cycles"
+                f"Duplex {duplex_pairs} nests: no outer/inner pair meets "
+                f"{target_cycles} cycles"
             )
             return None
 
-        # Shaft-fit filter. A duplex pair occupies ONE shaft position
-        # (inner nested inside outer), so spring footprint per shaft is
-        # pairs_on_shaft × outer_length. Try single shaft first; if no
-        # pair fits, retry with tandem (two shafts coupled together,
-        # each carrying ceil(pairs/2)). Drums stay on the primary shaft.
-        # Shaft length = door width + 18" of overhang.
+        # Shaft fit. A nest occupies ONE shaft position sized by the outer's
+        # installed (wound) length. Single shaft first. A tandem shaft is a
+        # last resort only: _calculate_springs drops tandem packs whenever
+        # any other nest count or spring layout fits on one shaft.
         shaft_length = width_inches + 18
-        is_tandem = False
-        feasible_pairs = []
-        for outer, inner in valid_pairs:
-            installed_outer = outer.length + (outer.turns or 0) * (outer.wire_diameter or 0)
-            if _duplex_fits_on_shaft(shaft_length, installed_outer, duplex_pairs, drum_model):
-                feasible_pairs.append((outer, inner))
 
-        if not feasible_pairs:
-            # Try tandem: split the pair count across two coupled shafts.
-            # Primary holds drums + ceil(pairs/2) spring positions; tandem
-            # holds the rest. Both must fit on their respective shafts.
-            pairs_primary = (duplex_pairs + 1) // 2  # ceil
-            pairs_tandem = duplex_pairs // 2          # floor
-            for outer, inner in valid_pairs:
-                installed_outer = outer.length + (outer.turns or 0) * (outer.wire_diameter or 0)
-                primary_ok = _duplex_fits_on_shaft(shaft_length, installed_outer, pairs_primary, drum_model)
-                tandem_ok = _duplex_fits_on_shaft(shaft_length, installed_outer, pairs_tandem, drum_model=None) if pairs_tandem > 0 else True
-                if primary_ok and tandem_ok:
-                    feasible_pairs.append((outer, inner))
-            if feasible_pairs:
-                is_tandem = True
-                logger.info(
-                    f"Duplex {duplex_pairs} pairs: single shaft full → using tandem "
-                    f"({pairs_primary} primary + {pairs_tandem} tandem)"
-                )
-            else:
-                logger.info(
-                    f"Duplex {duplex_pairs} pairs: no pair fits even on tandem shaft"
-                )
+        def _installed(c):
+            return c["ol"] + (turns or 0) * c["ow"]
+
+        is_tandem = False
+        feasible = [
+            c for c in combos
+            if _duplex_fits_on_shaft(shaft_length, _installed(c), duplex_pairs, drum_model)
+        ]
+        if not feasible:
+            pairs_primary = (duplex_pairs + 1) // 2
+            pairs_tandem = duplex_pairs // 2
+            feasible = [
+                c for c in combos
+                if _duplex_fits_on_shaft(shaft_length, _installed(c), pairs_primary, drum_model)
+                and (pairs_tandem == 0 or _duplex_fits_on_shaft(shaft_length, _installed(c), pairs_tandem, None))
+            ]
+            if not feasible:
+                logger.info(f"Duplex {duplex_pairs} nests: does not fit even on a tandem shaft")
                 return None
+            is_tandem = True
+            logger.info(f"Duplex {duplex_pairs} nests: only fits on a tandem shaft (last resort)")
 
         # Outer must fatigue first so a break is visible on the outside spring.
-        visible = []
-        for outer, inner in feasible_pairs:
-            outer_life = spring_calculator.achieved_cycle_life(outer.wire_diameter, outer_mip_limit)
-            inner_life = spring_calculator.achieved_cycle_life(inner.wire_diameter, inner_mip_limit)
-            if outer_life and inner_life and outer_life <= inner_life:
-                visible.append((outer, inner))
+        visible = [c for c in feasible if c["life_o"] <= c["life_i"]]
         if visible:
-            feasible_pairs = visible
+            feasible = visible
 
-        def _real_cycles(outer, inner) -> int:
-            """Life of the set is the shorter of the two wires at their MIP share."""
-            outer_life = spring_calculator.achieved_cycle_life(outer.wire_diameter, outer_mip_limit)
-            inner_life = spring_calculator.achieved_cycle_life(inner.wire_diameter, inner_mip_limit)
-            lives = [life for life in (outer_life, inner_life) if life]
-            return min(lives) if lives else 0
-
-        def _pair_key(pair):
-            outer, inner = pair
-            probe = SpringSelection(
+        def _selection(c):
+            return SpringSelection(
                 quantity=total_qty,
-                coil_diameter=outer.coil_diameter,
-                wire_diameter=outer.wire_diameter,
-                length=outer.length,
-                cycles=_real_cycles(outer, inner),
+                coil_diameter=6.0,
+                wire_diameter=c["ow"],
+                length=c["ol"],
+                cycles=c["cycles"],
                 turns=turns,
+                galvanized=False,
                 is_duplex=True,
-                inner_coil_diameter=inner.coil_diameter,
-                inner_wire_diameter=inner.wire_diameter,
-                inner_length=inner.length,
+                inner_coil_diameter=3.75,
+                inner_wire_diameter=c["iw"],
+                inner_length=c["il"],
                 duplex_pairs=duplex_pairs,
+                is_tandem=is_tandem,
                 ippt=ippt,
             )
-            return spring_rank_key(probe, target_cycles)
 
-        best_outer, best_inner = min(feasible_pairs, key=_pair_key)
-        duplex_cycles = _real_cycles(best_outer, best_inner)
-
+        best = min(feasible, key=lambda c: spring_rank_key(_selection(c), target_cycles))
         logger.info(
-            f"Duplex option: {duplex_pairs} pairs ({total_qty} total springs) - "
-            f"Outer: {best_outer.wire_diameter}\" wire x 6\" coil ({best_outer.length}\") / "
-            f"Inner: {best_inner.wire_diameter}\" wire x 3.75\" coil ({best_inner.length}\")"
+            f"Duplex option: {duplex_pairs} nests ({total_qty} springs) - "
+            f"outer {best['ow']} x 6 x {best['ol']} / inner {best['iw']} x 3.75 x {best['il']}"
+            f"{' TANDEM' if is_tandem else ''}"
         )
-
-        return attach_cycle_estimate(SpringSelection(
-            quantity=total_qty,
-            coil_diameter=best_outer.coil_diameter,
-            wire_diameter=best_outer.wire_diameter,
-            length=best_outer.length,
-            cycles=duplex_cycles,
-            turns=turns,
-            galvanized=False,
-            is_duplex=True,
-            inner_coil_diameter=best_inner.coil_diameter,
-            inner_wire_diameter=best_inner.wire_diameter,
-            inner_length=best_inner.length,
-            duplex_pairs=duplex_pairs,
-            is_tandem=is_tandem,
-            ippt=ippt,
-        ))
+        return attach_cycle_estimate(_selection(best))
 
     def _calculate_shaft(
         self,

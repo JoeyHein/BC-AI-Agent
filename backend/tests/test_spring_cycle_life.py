@@ -215,7 +215,8 @@ def _assert_parts_are_the_selected_spring(calc, parts):
     rh = mapper.get_spring_part_number(spring.wire_diameter, spring.coil_diameter, "RH").part_number
     lines = [p for p in parts["parts_list"] if p.get("category") == "spring" and p.get("part_number") in (lh, rh)]
     assert {p["part_number"] for p in lines} == {lh, rh}
-    hands = spring.quantity // 2
+    # Springs per hand: a duplex nest is one outer per position.
+    hands = (spring.duplex_pairs // 2) if spring.is_duplex else spring.quantity // 2
     inches = math.ceil(spring.length) * hands
     assert all(p["quantity"] == inches for p in lines)
     eng = parts["spring_engineering"]

@@ -866,9 +866,14 @@ class SpringCalculatorService:
         drum_model: str = None,
         high_lift_inches: int = 0,
         low_headroom: bool = False,
+        sold_coils_only: bool = True,
     ) -> Optional[SpringResult]:
         """
         Calculate spring specifications for a door.
+
+        ``sold_coils_only=False`` keeps an unsold coil ID (1-3/4") as asked,
+        for engineering checks against Service Spring's calculator. Quotes
+        leave it True.
 
         Args:
             door_weight: Door weight in lbs
@@ -888,7 +893,7 @@ class SpringCalculatorService:
         if target_cycles < 10000:
             target_cycles = 10000
         # 1-3/4" is not carried. A request for that ID is calculated on 2".
-        if is_unsold_coil(coil_diameter):
+        if sold_coils_only and is_unsold_coil(coil_diameter):
             coil_diameter = 2.0
 
         # Get drum data
@@ -1399,6 +1404,75 @@ class SpringCalculatorService:
             "target_cycles": target_cycles,
         }
 
+    def duplex_nest(
+        self,
+        outer_wire: float,
+        inner_wire: float,
+        positions: int,
+        ippt: float,
+        outer_coil: float = 6.0,
+        inner_coil: float = 3.75,
+        cone_clearance: float = 1.0,
+    ) -> Optional[dict]:
+        """Size one duplex nest (outer + inner wound together) the SSC way.
+
+        Each shaft position is ONE nest. The door's IPPT is shared by the
+        positions, and inside a nest the outer and inner add their rates:
+
+            outer_div / N_outer + inner_div / N_inner = IPPT / positions
+
+        with the inner built ``cone_clearance`` inches shorter than the
+        outer (inner length = outer length - 1"). Service Spring's Spring
+        Engineering gives exactly that 1" step (28x20 HL72 D800-120,
+        1900.9 lb, 6 springs: .3625 x 6 x 38.25 / .2955 x 3.75 x 37.25).
+
+        Torque splits by rate, so each spring is checked against its own
+        share of the position MIP (no 2/3 + 1/2 rule).
+
+        Returns lengths, active coils and torque shares, or None.
+        """
+        if ippt <= 0 or positions <= 0:
+            return None
+        do = self.get_divider(outer_wire, outer_coil)
+        di = self.get_divider(inner_wire, inner_coil)
+        if not do or not di:
+            return None
+        fo = self.get_dead_coil_factor(outer_wire, outer_coil)
+        fi = self.get_dead_coil_factor(inner_wire, inner_coil)
+        target_rate = ippt / positions
+        offset = fo - cone_clearance - fi  # N_inner = N_outer + offset
+
+        def rate(n_outer):
+            n_inner = n_outer + offset
+            if n_inner <= 0:
+                return float("inf")
+            return do / n_outer + di / n_inner
+
+        lo = max(0.5, -offset + 0.01)
+        hi = 2000.0
+        if rate(hi) > target_rate:
+            return None
+        for _ in range(80):
+            mid = (lo + hi) / 2
+            if rate(mid) > target_rate:
+                lo = mid
+            else:
+                hi = mid
+        n_outer = hi
+        n_inner = n_outer + offset
+        r_outer = do / n_outer
+        r_inner = di / n_inner
+        share_outer = r_outer / (r_outer + r_inner)
+        return {
+            "outer_length": round(n_outer + fo, 2),
+            "inner_length": round(n_inner + fi, 2),
+            "outer_active": n_outer,
+            "inner_active": n_inner,
+            "outer_share": share_outer,
+            "inner_share": 1.0 - share_outer,
+            "combined_divider": do + di,
+        }
+
     def _calculate_duplex_conversions(
         self,
         ippt: float,
@@ -1432,14 +1506,16 @@ class SpringCalculatorService:
                 # Combined divider per duplex position
                 combined_divider = outer_div + inner_div
 
-                # Active coils needed: same formula but with combined divider
-                needed_active = (spring_qty * combined_divider) / ippt
-
-                outer_dcf = self.get_dead_coil_factor(outer_wire, outer_coil)
-                inner_dcf = self.get_dead_coil_factor(inner_wire, inner_coil)
-
-                outer_length = round(needed_active + outer_dcf, 1)
-                inner_length = round(needed_active + inner_dcf, 1)
+                # Same nest sizing as the door calculator (duplex_nest):
+                # rates add per position, inner built 1" shorter than outer.
+                nest = self.duplex_nest(
+                    outer_wire, inner_wire, spring_qty, ippt,
+                    outer_coil=outer_coil, inner_coil=inner_coil,
+                )
+                if nest is None:
+                    continue
+                outer_length = round(nest["outer_length"], 1)
+                inner_length = round(nest["inner_length"], 1)
 
                 # Filter impractical results
                 if outer_length < 8 or outer_length > 48:
@@ -1448,8 +1524,8 @@ class SpringCalculatorService:
                     continue
 
                 # Both wires need a chart rating at the requested cycle life.
-                # Which one fatigues first is checked on a real door, where the
-                # outer carries 2/3 of the position MIP and the inner 1/2.
+                # Which one fatigues first is checked on a real door, where
+                # each carries its rate share of the position MIP.
                 outer_mip_target = self.get_mip_capacity(outer_wire, target_cycles)
                 inner_mip_target = self.get_mip_capacity(inner_wire, target_cycles)
                 if not outer_mip_target or not inner_mip_target:
