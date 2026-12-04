@@ -533,6 +533,46 @@ class SpringOptions:
 # SPRING CALCULATOR SERVICE
 # ============================================================================
 
+# Service Spring Corp "Spring Engineering" duplex wire rule (calcDuplex):
+# outer takes 65% of a nest's MIP, inner 35%. MIP capacities are SSC's own
+# 10,000-cycle values for its stocked wires; other cycle targets divide the
+# required MIP by SSC's cycles factor. Values read from the SSC engine.
+SSC_DUPLEX_OUTER_SHARE = 0.65
+SSC_MAX_ASSEMBLY_MIP = 2000
+# Our turns come from Canimex tables rounded to 0.1 (SSC uses unrounded
+# geometry), which can push a nest's MIP up to ~0.4% over SSC's. Allow
+# 0.5% so a wire SSC accepts isn't bumped a size on rounding alone.
+SSC_MIP_ROUNDING_TOLERANCE = 0.005
+SSC_MIP_10K = {
+    0.2253: 270.24, 0.2343: 301.44, 0.2437: 336.41, 0.25: 361.24,
+    0.2625: 413.92, 0.273: 461.78, 0.283: 510.53, 0.289: 541.31,
+    0.295: 573.25, 0.3065: 637.8, 0.3125: 673.24, 0.3195: 716.17,
+    0.331: 790.43, 0.3437: 877.97, 0.3625: 1018.61, 0.375: 1119.66,
+    0.3938: 1283.39, 0.4062: 1399.35, 0.4218: 1554.49, 0.4305: 1645.61,
+    0.4375: 1721.35, 0.4531: 1898.11, 0.4615: 1997.93, 0.4687: 2086.11,
+    0.49: 2361.5, 0.5: 2498.43,
+}
+SSC_CYCLES_FACTOR = {
+    10000: 1.0, 15000: 0.9168, 25000: 0.8218, 50000: 0.7085, 75000: 0.6496,
+    100000: 0.6108, 150000: 0.56, 200000: 0.5265, 250000: 0.5019,
+    300000: 0.4827,
+}
+
+
+def ssc_cycles_factor(cycles: int) -> float:
+    """SSC cycles factor; linear between SSC's listed cycle targets."""
+    keys = sorted(SSC_CYCLES_FACTOR)
+    if cycles <= keys[0]:
+        return SSC_CYCLES_FACTOR[keys[0]]
+    if cycles >= keys[-1]:
+        return SSC_CYCLES_FACTOR[keys[-1]]
+    for lo, hi in zip(keys, keys[1:]):
+        if lo <= cycles <= hi:
+            f = (cycles - lo) / (hi - lo)
+            return SSC_CYCLES_FACTOR[lo] + f * (SSC_CYCLES_FACTOR[hi] - SSC_CYCLES_FACTOR[lo])
+    return 1.0
+
+
 class SpringCalculatorService:
     """
     Spring calculator using exact Canimex methodology.
@@ -850,8 +890,28 @@ class SpringCalculatorService:
         drum_data = self.vl_drum_multipliers[drum_model]
         table = drum_data["table"]
 
-        closest_height = min(table.keys(), key=lambda h: abs(h - door_height))
-        multiplier, turns = table[closest_height]
+        # Round UP to the next tabulated height (more turns, never fewer),
+        # like the HL lookup. Below the drum's first row, extrapolate turns
+        # down along the drum's own table: nearest-row clamping put a 16'
+        # door on the 1350-336's 18' row (14.0 turns vs Service Spring's
+        # 13.28; the extrapolation gives 13.3).
+        heights = sorted(table)
+        if door_height < heights[0]:
+            h0 = heights[0]
+            h1 = min(heights, key=lambda h: abs(h - (h0 + 24)))
+            m0, t0 = table[h0]
+            if h1 > h0:
+                slope = (table[h1][1] - t0) / (h1 - h0)
+                turns = math.ceil((t0 - slope * (h0 - door_height)) * 10 - 1e-9) / 10
+                return (drum_model, m0, max(turns, 0.0))
+            return (drum_model, m0, t0)
+        row = next((h for h in heights if h >= door_height), None)
+        if row is None:
+            logger.warning(
+                f"{drum_model}: {door_height}\" vertical lift is past the drum's data"
+            )
+            return None
+        multiplier, turns = table[row]
         return (drum_model, multiplier, turns)
 
     def calculate_spring(
@@ -866,9 +926,14 @@ class SpringCalculatorService:
         drum_model: str = None,
         high_lift_inches: int = 0,
         low_headroom: bool = False,
+        sold_coils_only: bool = True,
     ) -> Optional[SpringResult]:
         """
         Calculate spring specifications for a door.
+
+        ``sold_coils_only=False`` keeps an unsold coil ID (1-3/4") as asked,
+        for engineering checks against Service Spring's calculator. Quotes
+        leave it True.
 
         Args:
             door_weight: Door weight in lbs
@@ -888,7 +953,7 @@ class SpringCalculatorService:
         if target_cycles < 10000:
             target_cycles = 10000
         # 1-3/4" is not carried. A request for that ID is calculated on 2".
-        if is_unsold_coil(coil_diameter):
+        if sold_coils_only and is_unsold_coil(coil_diameter):
             coil_diameter = 2.0
 
         # Get drum data
@@ -1399,6 +1464,106 @@ class SpringCalculatorService:
             "target_cycles": target_cycles,
         }
 
+    def ssc_duplex_wires(
+        self,
+        position_mip: float,
+        target_cycles: int,
+        outer_wires,
+        inner_wires,
+    ) -> Optional[Tuple[float, float]]:
+        """Pick a duplex nest's wires the way Service Spring's Spring
+        Engineering does (calcDuplex): the outer carries 65% and the inner
+        35% of the nest's MIP; each is the lightest stocked wire whose
+        10k-cycle MIP covers its share divided by SSC's cycles factor.
+
+        ``position_mip`` is the MIP of one nest (IPPT x turns / nests).
+        Returns (outer, inner) from the given wire lists, or None.
+        """
+        factor = ssc_cycles_factor(target_cycles)
+        need = position_mip / factor
+
+        def _first(wires, share):
+            for w in sorted(set(wires)):
+                cap = SSC_MIP_10K.get(round(w, 4))
+                if cap is not None and cap * (1 + SSC_MIP_ROUNDING_TOLERANCE) >= need * share:
+                    return w
+            return None
+
+        ow = _first(outer_wires, SSC_DUPLEX_OUTER_SHARE)
+        iw = _first(inner_wires, 1.0 - SSC_DUPLEX_OUTER_SHARE)
+        if ow is None or iw is None:
+            return None
+        return ow, iw
+
+    def duplex_nest(
+        self,
+        outer_wire: float,
+        inner_wire: float,
+        positions: int,
+        ippt: float,
+        outer_coil: float = 6.0,
+        inner_coil: float = 3.75,
+        cone_clearance: float = 1.0,
+    ) -> Optional[dict]:
+        """Size one duplex nest (outer + inner wound together) the SSC way.
+
+        Each shaft position is ONE nest. The door's IPPT is shared by the
+        positions, and inside a nest the outer and inner add their rates:
+
+            outer_div / N_outer + inner_div / N_inner = IPPT / positions
+
+        with the inner built ``cone_clearance`` inches shorter than the
+        outer (inner length = outer length - 1"). Service Spring's Spring
+        Engineering gives exactly that 1" step (28x20 HL72 D800-120,
+        1900.9 lb, 6 springs: .3625 x 6 x 38.25 / .2955 x 3.75 x 37.25).
+
+        Torque splits by rate, so each spring is checked against its own
+        share of the position MIP (no 2/3 + 1/2 rule).
+
+        Returns lengths, active coils and torque shares, or None.
+        """
+        if ippt <= 0 or positions <= 0:
+            return None
+        do = self.get_divider(outer_wire, outer_coil)
+        di = self.get_divider(inner_wire, inner_coil)
+        if not do or not di:
+            return None
+        fo = self.get_dead_coil_factor(outer_wire, outer_coil)
+        fi = self.get_dead_coil_factor(inner_wire, inner_coil)
+        target_rate = ippt / positions
+        offset = fo - cone_clearance - fi  # N_inner = N_outer + offset
+
+        def rate(n_outer):
+            n_inner = n_outer + offset
+            if n_inner <= 0:
+                return float("inf")
+            return do / n_outer + di / n_inner
+
+        lo = max(0.5, -offset + 0.01)
+        hi = 2000.0
+        if rate(hi) > target_rate:
+            return None
+        for _ in range(80):
+            mid = (lo + hi) / 2
+            if rate(mid) > target_rate:
+                lo = mid
+            else:
+                hi = mid
+        n_outer = hi
+        n_inner = n_outer + offset
+        r_outer = do / n_outer
+        r_inner = di / n_inner
+        share_outer = r_outer / (r_outer + r_inner)
+        return {
+            "outer_length": round(n_outer + fo, 2),
+            "inner_length": round(n_inner + fi, 2),
+            "outer_active": n_outer,
+            "inner_active": n_inner,
+            "outer_share": share_outer,
+            "inner_share": 1.0 - share_outer,
+            "combined_divider": do + di,
+        }
+
     def _calculate_duplex_conversions(
         self,
         ippt: float,
@@ -1432,14 +1597,16 @@ class SpringCalculatorService:
                 # Combined divider per duplex position
                 combined_divider = outer_div + inner_div
 
-                # Active coils needed: same formula but with combined divider
-                needed_active = (spring_qty * combined_divider) / ippt
-
-                outer_dcf = self.get_dead_coil_factor(outer_wire, outer_coil)
-                inner_dcf = self.get_dead_coil_factor(inner_wire, inner_coil)
-
-                outer_length = round(needed_active + outer_dcf, 1)
-                inner_length = round(needed_active + inner_dcf, 1)
+                # Same nest sizing as the door calculator (duplex_nest):
+                # rates add per position, inner built 1" shorter than outer.
+                nest = self.duplex_nest(
+                    outer_wire, inner_wire, spring_qty, ippt,
+                    outer_coil=outer_coil, inner_coil=inner_coil,
+                )
+                if nest is None:
+                    continue
+                outer_length = round(nest["outer_length"], 1)
+                inner_length = round(nest["inner_length"], 1)
 
                 # Filter impractical results
                 if outer_length < 8 or outer_length > 48:
@@ -1448,8 +1615,8 @@ class SpringCalculatorService:
                     continue
 
                 # Both wires need a chart rating at the requested cycle life.
-                # Which one fatigues first is checked on a real door, where the
-                # outer carries 2/3 of the position MIP and the inner 1/2.
+                # Which one fatigues first is checked on a real door, where
+                # each carries its rate share of the position MIP.
                 outer_mip_target = self.get_mip_capacity(outer_wire, target_cycles)
                 inner_mip_target = self.get_mip_capacity(inner_wire, target_cycles)
                 if not outer_mip_target or not inner_mip_target:

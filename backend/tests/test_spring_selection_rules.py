@@ -311,8 +311,9 @@ class TestShaftAndDuplex:
         assert tube_pn.startswith("SH12-")
         assert solid_pn.startswith("SH11-")
 
-    def test_duplex_outer_respects_two_thirds_mip(self):
-        """A wire that only clears an equal split must not pass the 2/3 outer limit."""
+    def test_duplex_wires_carry_their_rate_share_of_mip(self):
+        """Outer and inner each carry their rate share of the position MIP
+        (SSC / Canimex nest sizing), and the outer fatigues first."""
         weight, drum = _tx450_18x18()
         # Build a duplex directly and confirm the selector's outer wire can
         # carry 2/3 of the per-position MIP at 10k.
@@ -329,10 +330,14 @@ class TestShaftAndDuplex:
             pytest.skip("no duplex pair fits this door under the MIP limits")
         cap = spring_calculator.get_mip_capacity(sel.wire_diameter, 10000)
         inner_cap = spring_calculator.get_mip_capacity(sel.inner_wire_diameter, 10000)
-        assert cap >= (2.0 / 3.0) * position_mip
-        assert inner_cap >= 0.5 * position_mip
-        outer_life = spring_calculator.achieved_cycle_life(sel.wire_diameter, (2.0 / 3.0) * position_mip)
-        inner_life = spring_calculator.achieved_cycle_life(sel.inner_wire_diameter, 0.5 * position_mip)
+        nest = spring_calculator.duplex_nest(sel.wire_diameter, sel.inner_wire_diameter, 2, ippt)
+        assert nest is not None
+        assert abs(nest["outer_share"] + nest["inner_share"] - 1.0) < 1e-9
+        assert cap >= nest["outer_share"] * position_mip
+        assert inner_cap >= nest["inner_share"] * position_mip
+        assert abs(sel.length - sel.inner_length - 1.0) < 0.02  # inner 1" shorter
+        outer_life = spring_calculator.achieved_cycle_life(sel.wire_diameter, nest["outer_share"] * position_mip)
+        inner_life = spring_calculator.achieved_cycle_life(sel.inner_wire_diameter, nest["inner_share"] * position_mip)
         assert outer_life <= inner_life
 
 
