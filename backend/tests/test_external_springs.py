@@ -104,12 +104,13 @@ def test_requires_key(client):
 def test_door_2_is_13_1_turns(client, api_key):
     res = _post(client, api_key, "/api/external/springs/calculate", DOOR_2)
     assert res.status_code == 200, res.text
-    body = res.json()
-    calc = body["data"]["calculation"]
+    data = res.json()["data"]
+    calc = data["calculation"]
     assert calc["turns"] == 13.1
     assert calc["drum_model"] == "D575-120"
-    assert body["inputs"]["high_lift_inches"] == 72
-    assert body["calculator"]["name"] == "opendc-spring-builder"
+    assert data["inputs"]["high_lift_inches"] == 72
+    assert data["inputs"]["drum_model"] == "D575-120"
+    assert data["calculator"]["name"] == "opendc-spring-builder"
 
 
 def test_28x20_is_six_nests_on_one_shaft(client, api_key):
@@ -134,6 +135,8 @@ def test_28x20_is_six_nests_on_one_shaft(client, api_key):
 def test_calculate_matches_the_portal_entry_point(client, api_key, session):
     for door in (DOOR_2, DOOR_28X20):
         ext = _post(client, api_key, "/api/external/springs/calculate", door).json()["data"]
+        ext.pop("inputs")
+        ext.pop("calculator")
         portal = spring_builder_service.calculate_request(db=session, **door)
         assert ext == external_springs._scrub(portal)
 

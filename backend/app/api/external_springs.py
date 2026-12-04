@@ -99,12 +99,11 @@ def calculate(
     if body.lift_type == "high_lift" and body.high_lift_inches <= 0:
         raise _bad_request("high_lift_inches is required for a high-lift door")
     result = spring_builder_service.calculate_request(db=db, **body.model_dump())
-    return {
-        "ok": True,
-        "data": _scrub(result),
-        "inputs": body.model_dump(),
-        "calculator": {"name": CALCULATOR_NAME, "version": calculator_version()},
-    }
+    data = _scrub(result)
+    # Inputs echoed so the caller can show exactly what was sized.
+    data["inputs"] = body.model_dump()
+    data["calculator"] = {"name": CALCULATOR_NAME, "version": calculator_version()}
+    return {"ok": True, "data": data}
 
 
 @router.post("/measure")
@@ -122,11 +121,9 @@ def measure(
         result = run_measure(payload, db=db)
     except ValueError as exc:
         raise _bad_request(str(exc)) from exc
-    return {
-        "ok": True,
-        "data": _scrub(result),
-        "calculator": {"name": CALCULATOR_NAME, "version": calculator_version()},
-    }
+    data = _scrub(result)
+    data["calculator"] = {"name": CALCULATOR_NAME, "version": calculator_version()}
+    return {"ok": True, "data": data}
 
 
 @router.get("/drums")
