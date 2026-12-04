@@ -538,6 +538,7 @@ class SpringOptions:
 # 10,000-cycle values for its stocked wires; other cycle targets divide the
 # required MIP by SSC's cycles factor. Values read from the SSC engine.
 SSC_DUPLEX_OUTER_SHARE = 0.65
+SSC_MAX_ASSEMBLY_MIP = 2000
 # Our turns come from Canimex tables rounded to 0.1 (SSC uses unrounded
 # geometry), which can push a nest's MIP up to ~0.4% over SSC's. Allow
 # 0.5% so a wire SSC accepts isn't bumped a size on rounding alone.

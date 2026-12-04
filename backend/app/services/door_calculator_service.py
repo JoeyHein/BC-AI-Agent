@@ -27,6 +27,7 @@ from app.services.spring_calculator_service import (
     normalize_wire_diameter,
     calculate_spring_weight,
     WIRE_393_TARGETS,
+    SSC_MAX_ASSEMBLY_MIP,
 )
 from app.services import spring_pricing
 
@@ -562,36 +563,22 @@ def spring_rank_key(obj, target_cycles: int, stocked: bool = False):
     )
 
 
-# Regular springs longer than this carry a quote warning.
-_DUPLEX_FALLBACK_LENGTH = 60.0
-
-
 def _duplex_only_if_needed(candidates, target_cycles: int):
-    """Drop duplex options when a regular spring layout already works:
-    meets ``target_cycles`` and is no longer than 60"."""
+    """Drop duplex options when a regular spring layout already meets
+    ``target_cycles``. There is no maximum spring length (Joey, 2026-12-04):
+    length never rejects or ranks a layout against another."""
     def _is_duplex(c):
         if isinstance(c, DoorCalculatorService._DuplexCandidate):
             return True
         return bool(getattr(c, "is_duplex", False))
 
-    regular_ok = False
-    for c in candidates:
-        if _is_duplex(c):
-            continue
-        facts = _candidate_facts(c)
-        if facts["achieved"] >= target_cycles and facts["length"] <= _DUPLEX_FALLBACK_LENGTH:
-            regular_ok = True
-            break
+    regular_ok = any(
+        not _is_duplex(c) and _candidate_facts(c)["achieved"] >= target_cycles
+        for c in candidates
+    )
     if regular_ok:
         candidates = [c for c in candidates if not _is_duplex(c)]
-    # Prefer anything that meets the target without the 60" warning
-    # (e.g. 4 duplex nests at 40" over 2 nests at 75").
-    short = [
-        c for c in candidates
-        if _candidate_facts(c)["achieved"] >= target_cycles
-        and _candidate_facts(c)["length"] <= _DUPLEX_FALLBACK_LENGTH
-    ]
-    return short or candidates
+    return candidates
 
 
 def _duplex_shares(obj, positions: int, ippt: float):
@@ -1301,13 +1288,7 @@ class DoorCalculatorService:
                 f"Contact office for custom spring quote."
             )
         else:
-            MAX_SPRING_LENGTH = 60
             MAX_WIRE_SIZE = 0.625
-            if math.ceil(springs.length) > MAX_SPRING_LENGTH:
-                warnings.append(
-                    f"Spring length ({math.ceil(springs.length)}\") exceeds maximum practical length ({MAX_SPRING_LENGTH}\"). "
-                    f"Consider fewer cycles or contact office for custom quote."
-                )
             if springs.is_tandem:
                 warnings.append(
                     "TANDEM SHAFT: no single-shaft spring layout fits this door. "
@@ -2006,8 +1987,8 @@ class DoorCalculatorService:
             all_candidates = _non_tandem
 
         # Duplex is a fallback, not a price play. When a regular layout
-        # meets the cycle target on one shaft without the 60" length
-        # warning, quote that; otherwise duplex competes on the ranker.
+        # meets the cycle target on one shaft on one shaft,
+        # quote that; otherwise duplex competes on the ranker.
         all_candidates = _duplex_only_if_needed(all_candidates, target_cycles)
 
         # A light residential door that already has a one- or two-spring
@@ -2316,6 +2297,15 @@ class DoorCalculatorService:
         # outer and inner in proportion to their rates (duplex_nest), the
         # same way Service Spring's Spring Engineering sizes a duplex.
         position_mip = spring_calculator.calculate_mip(ippt, turns, duplex_pairs)
+        # SSC caps a nest's assembly MIP at 2000. A pack over the cap is not
+        # offered, so a 2-nest pack that is over goes to 4 nests (Joey,
+        # 2026-12-04) instead of quoting with an "extreme caution" warning.
+        if position_mip > SSC_MAX_ASSEMBLY_MIP:
+            logger.info(
+                f"Duplex {duplex_pairs} nests: assembly MIP {position_mip:.0f} "
+                f"is over the {SSC_MAX_ASSEMBLY_MIP} cap"
+            )
+            return None
 
         def _wires(raw):
             out = []

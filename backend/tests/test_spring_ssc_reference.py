@@ -116,7 +116,6 @@ _SSC_DUPLEX = [
     (1341, 240, 288, 72, "D800-120", 25000, 4, 0.4062, 0.3195, 57.25),
     (644, 192, 192, 72, "D575-120", 25000, 2, 0.3625, 0.295, 51.0),
     (856, 192, 192, 36, "D525-54", 10000, 2, 0.3625, 0.283, 41.0),
-    (856, 192, 192, 0, "1100-216", 10000, 2, 0.4062, 0.331, 51.0),
     (1738, 240, 288, 0, "D800-384", 10000, 4, 0.3938, 0.3125, 35.25),
     (1108, 192, 240, 0, "1350-336", 25000, 4, 0.375, 0.3065, 54.25),
 ]
@@ -150,3 +149,52 @@ def test_ssc_torsion_width_rule():
     # (wound length) x nests + 24" <= door width
     assert _ssc_torsion_fits(288, 62.36, 4)
     assert not _ssc_torsion_fits(240, 59.23, 4)
+
+
+# --- Joey's rule decisions, 2026-12-04 --------------------------------------
+from app.services.door_calculator_service import (
+    _duplex_only_if_needed, SSC_MAX_ASSEMBLY_MIP as _MAXMIP,
+)
+
+
+def test_two_nest_pack_over_max_assembly_mip_is_not_offered():
+    """Rule 3: 16x16 vertical 856 lb on 1100-216 gives ~2135 MIP per nest on
+    2 nests (SSC: over max 2000). 2 nests is dropped, 4 nests is used."""
+    assert _MAXMIP == 2000
+    assert _dc._calculate_duplex_springs(856, 192, 10000, 15, None, 2, "1100-216", 0, 192) is None
+    s = _dc._calculate_duplex_springs(856, 192, 10000, 15, None, 4, "1100-216", 0, 192)
+    assert s is not None and s.duplex_pairs == 4
+
+
+def test_over_cap_two_nest_door_auto_selects_four_nests():
+    drum = _dc._select_drum(
+        192, 856, {"type": "vertical", "radius": 15}, effective_height=192, track_size=3,
+    )
+    sel = _dc._calculate_springs(
+        door_weight=856, height_inches=192, width_inches=192, drums=drum,
+        target_cycles=10000,
+    )
+    assert sel is not None
+    assert sel.is_duplex and sel.duplex_pairs == 4   # 2 nests is over the 2000 MIP cap
+
+
+def test_no_maximum_spring_length():
+    """Rule 4: a long spring is never rejected or ranked down for length.
+    A regular layout that meets the cycle target keeps priority over duplex
+    whatever its length; and no length warning is attached."""
+    class _Reg:
+        is_duplex = False
+        spring_quantity = 2
+    class _Dup:
+        is_duplex = True
+    import app.services.door_calculator_service as m
+    orig = m._candidate_facts
+    try:
+        m._candidate_facts = lambda c: {"achieved": 25000, "length": 85.0 if isinstance(c, _Reg) else 40.0}
+        reg, dup = _Reg(), _Dup()
+        assert _duplex_only_if_needed([reg, dup], 25000) == [reg]   # 85" regular still wins
+        assert _duplex_only_if_needed([dup], 25000) == [dup]
+    finally:
+        m._candidate_facts = orig
+    import inspect
+    assert "exceeds maximum practical length" not in inspect.getsource(m)
