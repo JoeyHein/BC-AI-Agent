@@ -37,6 +37,7 @@ from app.api import external_quotes
 from app.api import external_inventory
 from app.api import external_purchase_orders
 from app.api import external_door_config
+from app.api import external_springs
 from app.api import bc_read, staff_service_keys
 from app.api import kpi_dashboard
 from app.api import shop_tv
@@ -299,6 +300,9 @@ logger.info(f"Including external_purchase_orders router: {external_purchase_orde
 app.include_router(external_purchase_orders.router)
 logger.info(f"Including external_door_config router: {external_door_config.router.prefix}")
 app.include_router(external_door_config.router)
+# External spring calculator — the tech app uses the portal's calculator.
+logger.info(f"Including external_springs router: {external_springs.router.prefix}")
+app.include_router(external_springs.router)
 
 # Staff service keys — long-lived automation access to scoped staff routes.
 logger.info(f"Including staff_service_keys router: {staff_service_keys.router.prefix}")
