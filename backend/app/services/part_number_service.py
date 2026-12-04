@@ -2651,14 +2651,9 @@ class PartNumberService:
 
         # Validate spring is physically practical
         spring_warnings = []
-        MAX_SPRING_LENGTH = 60  # inches — longer than this won't fit most shafts
+        # No maximum spring length (Joey, 2026-12-04); the shaft-fit check
+        # decides whether a long spring works.
         MAX_WIRE_SIZE = 0.625   # inches — thicker than this needs special equipment
-
-        if spring_length > MAX_SPRING_LENGTH:
-            spring_warnings.append(
-                f"Spring length ({spring_length}\") exceeds maximum practical length ({MAX_SPRING_LENGTH}\"). "
-                f"Consider reducing cycle life or contact office for custom quote."
-            )
 
         if wire_size > MAX_WIRE_SIZE:
             spring_warnings.append(
