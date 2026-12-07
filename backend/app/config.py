@@ -130,14 +130,14 @@ class Settings(BaseSettings):
     # sales order late against the customer's requested date.
     PLANNING_INTERNAL_LEAD_DAYS: int = 3
 
-    # Supplier confirmation intake (Upwardor acknowledgements, Elton
-    # confirmations, Upwardor/Michael open-order lists). The mailbox poll
-    # is on by default so promised dates and acknowledgement numbers are
-    # stored. Set SUPPLIER_CONFIRM_INTAKE_ENABLED=false to stop the poll.
-    # The manual run endpoint works either way.
-    # Business Central is patched only on purchase-order line
-    # expectedReceiptDate, and only when SUPPLIER_CONFIRM_BC_WRITE is on.
-    # That write stays off. Neither flag sends email.
+    # Supplier confirmation and status mail (Upwardor, Nice, Ultra-Lite,
+    # Cardinal, Guardian, Elton, plus Upwardor open-order lists). The
+    # mailbox poll is on by default. It stores the confirmation number,
+    # promised date, and status, and queues Business Central changes.
+    # Nothing is written to Business Central until someone approves that
+    # one change. SUPPLIER_CONFIRM_BC_WRITE no longer patches on its own.
+    # Set SUPPLIER_CONFIRM_INTAKE_ENABLED=false to stop the poll.
+    # The manual run endpoint works either way. Neither flag sends email.
     SUPPLIER_CONFIRM_INTAKE_ENABLED: bool = True
     SUPPLIER_CONFIRM_BC_WRITE: bool = False
     SUPPLIER_CONFIRM_LOOKBACK_HOURS: int = 72

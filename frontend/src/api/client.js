@@ -925,6 +925,9 @@ export const opsApi = {
     `/api/ops/tracker/pos/${encodeURIComponent(poNumber)}/snooze-ack`,
     { follow_up_on: followUpOn },
   ),
+  bookFreight: (poNumber) => apiClient.post(
+    `/api/ops/tracker/pos/${encodeURIComponent(poNumber)}/freight-booked`,
+  ),
   upwardorRecon: () => apiClient.get('/api/ops/upwardor-recon'),
   upwardorReconRun: (id) => apiClient.get(`/api/ops/upwardor-recon/${id}`),
   upwardorReconPaste: (text) => apiClient.post('/api/ops/upwardor-recon', { text }),
@@ -943,6 +946,10 @@ export const externalKeysApi = {
   revoke: (id) => apiClient.post(`/api/external-keys/${id}/revoke`),
   rotate: (id) => apiClient.post(`/api/external-keys/${id}/rotate`),
 };
+
+export const springBuilderApi = {
+  quote: (body) => apiClient.post('/api/spring-builder/quote', body),
+}
 
 export const freightEstimatorApi = {
   enabled: () => apiClient.get('/api/freight-estimator/enabled'),
@@ -970,6 +977,8 @@ export const opsDispatchApi = {
     apiClient.post(`/api/admin/ops-dispatch/packing-slips/${id}/reject`),
   packingSlipPdf: (id) =>
     apiClient.get(`/api/admin/ops-dispatch/packing-slips/${id}/pdf`, { responseType: 'blob' }),
+  approveBcChange: (id) => apiClient.post(`/api/admin/ops-dispatch/bc-changes/${id}/approve`),
+  rejectBcChange: (id) => apiClient.post(`/api/admin/ops-dispatch/bc-changes/${id}/reject`),
 };
 
 export default apiClient;

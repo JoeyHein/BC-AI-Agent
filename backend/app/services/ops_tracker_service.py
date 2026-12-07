@@ -81,7 +81,10 @@ _SO_RE = re.compile(r"\bSO-\d+\b", re.IGNORECASE)
 _SKIP_SUBJECTS = ("automatic reply", "out of office", "undeliverable", "delivery status")
 
 STRUCTURAL_KINDS = ("missing_po", "missing_po_line", "missing_ack", "missing_expected")
-HEARD_FROM_SUPPLIER = {"acknowledged", "revised", "cancelled"}
+HEARD_FROM_SUPPLIER = {
+    "acknowledged", "revised", "cancelled",
+    "queued_for_picking", "ready_for_pickup", "shipped",
+}
 LIFECYCLES = ("drafted", "waiting_ack", "acknowledged", "shipped", "received", "issue")
 LIFECYCLE_LABELS = {
     "drafted": "Drafted",
@@ -352,6 +355,9 @@ def refresh_lifecycle(po: OpsTrackedPo) -> str:
         return po.lifecycle
     if po.fully_received or po.receipt_date:
         po.lifecycle = "received"
+        return po.lifecycle
+    if getattr(po, "supplier_status", None) == "shipped":
+        po.lifecycle = "shipped"
         return po.lifecycle
     if (po.status or "").lower() == "shipped":
         po.lifecycle = "shipped"
@@ -1557,6 +1563,10 @@ def _po_link(po: OpsTrackedPo) -> dict:
         "sent_at": po.sent_at.isoformat() if po.sent_at else None,
         "ack_status": po.ack_status,
         "vendor_order_no": po.vendor_order_no,
+        "supplier_status": po.supplier_status,
+        "supplier_promised_date": _iso(po.supplier_promised_date),
+        "source_email_url": po.source_email_url,
+        "freight_booked_at": po.freight_booked_at.isoformat() if po.freight_booked_at else None,
         "ack_needs_review": bool(po.ack_needs_review),
         "ack_confidence": po.ack_confidence,
         "missing_summary": po.missing_summary,
@@ -2217,6 +2227,24 @@ def _order_dict(order: OpsTrackedOrder, today: date, communications: List[dict])
     }
 
 
+def _supplier_status_label(status: Optional[str]) -> str:
+    labels = {
+        "acknowledged": "Acknowledged",
+        "queued_for_picking": "Queued for picking",
+        "ready_for_pickup": "Ready for pickup",
+        "shipped": "Shipped",
+    }
+    return labels.get(status or "", "")
+
+
+def _freight_unbooked(po: OpsTrackedPo, today: date) -> bool:
+    if po.supplier_status != "ready_for_pickup" or po.freight_booked_at:
+        return False
+    if not po.bc_open or po.fully_received or not po.supplier_status_at:
+        return False
+    return business_days_between(po.supplier_status_at.date(), today) >= 2
+
+
 def _po_dict(po: OpsTrackedPo, today: date) -> dict:
     anchor = po.order_date
     age = (today - anchor).days if anchor else None
@@ -2232,6 +2260,13 @@ def _po_dict(po: OpsTrackedPo, today: date) -> dict:
         "vendor_order_no": po.vendor_order_no,
         "ack_status": po.ack_status,
         "ack_received_at": po.ack_received_at.isoformat() if po.ack_received_at else None,
+        "supplier_status": po.supplier_status,
+        "supplier_status_label": _supplier_status_label(po.supplier_status),
+        "supplier_promised_date": _iso(po.supplier_promised_date),
+        "source_email_url": po.source_email_url,
+        "supplier_status_at": po.supplier_status_at.isoformat() if po.supplier_status_at else None,
+        "freight_booked_at": po.freight_booked_at.isoformat() if po.freight_booked_at else None,
+        "freight_unbooked": _freight_unbooked(po, today),
         "lifecycle": po.lifecycle or "drafted",
         "lifecycle_label": LIFECYCLE_LABELS.get(po.lifecycle or "drafted", po.lifecycle),
         "sent_at": po.sent_at.isoformat() if po.sent_at else None,
@@ -2352,6 +2387,12 @@ def list_tracker(db: Session, today: Optional[date] = None, **filters) -> dict:
             link["ack_overdue"] = bool(extra.get("ack_overdue"))
             link["ack_snooze_until"] = extra.get("ack_snooze_until")
             link["sent_on"] = extra.get("sent_on")
+            link["supplier_status"] = extra.get("supplier_status")
+            link["supplier_status_label"] = extra.get("supplier_status_label")
+            link["supplier_promised_date"] = extra.get("supplier_promised_date")
+            link["source_email_url"] = extra.get("source_email_url")
+            link["freight_booked_at"] = extra.get("freight_booked_at")
+            link["freight_unbooked"] = bool(extra.get("freight_unbooked"))
             link["communications"] = (activity_by_po.get(link.get("po_number")) or [])[:20]
         if customer and customer not in (order.customer_name or "").lower() and customer not in (order.customer_number or "").lower():
             continue

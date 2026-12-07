@@ -466,6 +466,8 @@ def permission_for(method: str, path: str):
         return ("any", "quotes.view", "configurator.use")
     if path == "/api/door-config/generate-quote":
         return ("any", "quotes.edit", "configurator.use")
+    if path == "/api/spring-builder/quote":
+        return ("any", "quotes.edit", "configurator.use")
     if path.startswith("/api/door-config"):
         return None
 
@@ -544,6 +546,8 @@ def permission_for(method: str, path: str):
             return ("any", "production.view", "purchase_orders.view")
         return ("any", "production.edit", "purchase_orders.edit")
     if path.startswith("/api/ops/tracker/pos/") and path.endswith("/snooze-ack"):
+        return ("any", "production.edit", "purchase_orders.edit")
+    if path.startswith("/api/ops/tracker/pos/") and path.endswith("/freight-booked"):
         return ("any", "production.edit", "purchase_orders.edit")
     if path.startswith("/api/ops/activity") or path.startswith("/api/ops/purchasing-work"):
         # Purchasing staff do not all have the production page. They can read

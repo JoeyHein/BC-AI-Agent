@@ -9,6 +9,7 @@ import QuoteDetail from './components/QuoteDetail'
 import Analytics from './components/Analytics'
 import EmailSettings from './components/EmailSettings'
 import DoorConfigurator from './components/DoorConfigurator'
+import SpringQuoteBuilder from './components/SpringQuoteBuilder'
 import CustomerManagement from './components/CustomerManagement'
 import ProductionTracker from './components/ProductionTracker'
 import OrderManagement from './components/OrderManagement'
@@ -107,6 +108,12 @@ function AppContent() {
           <Route path="/door-configurator" element={
             <ProtectedRoute anyOf={['configurator.use', 'quotes.edit']}>
               <DoorConfigurator />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/spring-builder" element={
+            <ProtectedRoute anyOf={['configurator.use', 'quotes.edit']}>
+              <SpringQuoteBuilder />
             </ProtectedRoute>
           } />
 

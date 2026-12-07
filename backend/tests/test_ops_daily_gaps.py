@@ -18,6 +18,7 @@ from app.db.models import (
     OpsOutboundMessage,
     OpsTrackedPo,
     SupplierConfirmation,
+    SupplierDateChange,
     User,
     UserRole,
 )
@@ -47,7 +48,10 @@ def _db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    for model in (SupplierConfirmation, OpsOutboundMessage, OpsActionItem, OpsTrackedPo):
+    for model in (
+        SupplierConfirmation, SupplierDateChange,
+        OpsOutboundMessage, OpsActionItem, OpsTrackedPo,
+    ):
         model.__table__.create(engine)
     return sessionmaker(bind=engine)()
 

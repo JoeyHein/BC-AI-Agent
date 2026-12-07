@@ -2856,6 +2856,12 @@ class OpsTrackedPo(Base):
     missing_summary = Column(Text, nullable=True)
     # Missing-ack chase stays hidden until this date. Set from the to-do list.
     ack_snooze_until = Column(Date, nullable=True)
+    # Supplier mail status. Business Central sync does not overwrite these.
+    supplier_status = Column(String(40), nullable=True)
+    supplier_promised_date = Column(Date, nullable=True)
+    source_email_url = Column(String(500), nullable=True)
+    supplier_status_at = Column(DateTime, nullable=True)
+    freight_booked_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
@@ -3133,6 +3139,10 @@ class SupplierConfirmation(Base):
     sender_email = Column(String(255), nullable=True)
     subject = Column(String(300), nullable=True)
     status = Column(String(20), nullable=False, default="stored", index=True)
+    # acknowledged | queued_for_picking | ready_for_pickup | shipped
+    mail_status = Column(String(40), nullable=True)
+    source_web_link = Column(String(500), nullable=True)
+    status_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
@@ -3185,6 +3195,37 @@ class SupplierDateChange(Base):
 
     def __repr__(self):
         return f"<SupplierDateChange({self.po_number} {self.bc_status} {self.new_date})>"
+
+
+class SupplierBcChange(Base):
+    """A Business Central field change waiting for an approval click.
+
+    The mailbox poll stores the suggestion and does not call Business
+    Central. Approving one row writes that one field. Rejecting writes
+    nothing. The same proposal is not queued twice.
+    """
+
+    __tablename__ = "supplier_bc_changes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    dedupe_key = Column(String(220), nullable=False, unique=True, index=True)
+    po_number = Column(String(40), nullable=False, index=True)
+    field_name = Column(String(40), nullable=False)
+    current_value = Column(String(80), nullable=True)
+    proposed_value = Column(String(80), nullable=False)
+    supplier_order_no = Column(String(60), nullable=True)
+    source_email_id = Column(String(300), nullable=True)
+    source_web_link = Column(String(500), nullable=True)
+    subject = Column(String(300), nullable=True)
+    status = Column(String(20), nullable=False, default="pending", index=True)
+    bc_error = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    approved_at = Column(DateTime, nullable=True)
+    approved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+    def __repr__(self):
+        return f"<SupplierBcChange({self.po_number} {self.field_name} {self.status})>"
 
 
 class PackingSlip(Base):

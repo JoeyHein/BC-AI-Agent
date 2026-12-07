@@ -40,6 +40,12 @@ function PoStack({ pos }) {
           <div className="font-medium text-gray-900">{po.po_number} · {po.vendor_name || po.vendor_number || 'Vendor'}</div>
           <div className="text-gray-600">{po.lifecycle_label || po.status || '—'}</div>
           <div className="text-gray-600">Ack {po.vendor_order_no || '—'} · {po.expected_date || 'no date'}</div>
+          {po.supplier_status_label && <div className="mt-1"><Pill tone={po.freight_unbooked ? 'red' : 'blue'}>{po.supplier_status_label}</Pill></div>}
+          {po.supplier_promised_date && po.supplier_promised_date !== po.expected_date && (
+            <div className="text-gray-600">Supplier date {po.supplier_promised_date}</div>
+          )}
+          {po.source_email_url && <a className="text-odc-800 underline" href={po.source_email_url} target="_blank" rel="noreferrer">Source email</a>}
+          {po.freight_unbooked && <div className="mt-1"><Pill tone="red">Freight not booked</Pill></div>}
           {po.ack_overdue && <div className="mt-1"><Pill tone="red">No acknowledgement</Pill></div>}
           {po.ack_snooze_until && <div className="text-amber-800">Snoozed until {po.ack_snooze_until}</div>}
           <Communications rows={po.communications || []} />
@@ -500,7 +506,15 @@ function choicesForAck(line) {
 }
 
 function PoTable({ rows, onSave, onSnoozed }) {
+  const queryClient = useQueryClient()
   const [logPo, setLogPo] = useState(null)
+  const bookFreight = useMutation({
+    mutationFn: (poNumber) => opsApi.bookFreight(poNumber),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ops-tracker'] })
+      if (onSnoozed) onSnoozed()
+    },
+  })
   return (
     <div className="space-y-3">
     <div className="overflow-x-auto rounded-2xl bg-white ring-1 ring-gray-200">
@@ -519,11 +533,18 @@ function PoTable({ rows, onSave, onSnoozed }) {
               <td className="px-3 py-2 font-medium">
                 {po.po_number}
                 <div className="mt-1"><Pill tone={po.ack_overdue ? 'red' : po.lifecycle === 'waiting_ack' ? 'amber' : po.lifecycle === 'issue' ? 'red' : 'gray'}>{po.ack_overdue ? 'No acknowledgement' : (po.lifecycle_label || po.lifecycle)}</Pill></div>
+                {po.supplier_status_label && <div className="mt-1"><Pill tone={po.supplier_status === 'shipped' ? 'green' : 'blue'}>{po.supplier_status_label}</Pill></div>}
+                {po.source_email_url && <a className="mt-1 block text-xs text-odc-800 underline" href={po.source_email_url} target="_blank" rel="noreferrer">Source email</a>}
               </td>
               <td className="px-3 py-2">{po.vendor_name || po.vendor_number}</td>
               <td className="px-3 py-2">{po.status}</td>
               <td className="px-3 py-2">{po.order_date || '—'}</td>
-              <td className="px-3 py-2">{po.expected_date || '—'}</td>
+              <td className="px-3 py-2">
+                {po.expected_date || '—'}
+                {po.supplier_promised_date && po.supplier_promised_date !== po.expected_date && (
+                  <div className="text-xs text-gray-600">Supplier {po.supplier_promised_date}</div>
+                )}
+              </td>
               <td className="px-3 py-2">{(po.so_numbers || []).join(', ') || '—'}</td>
               <td className="px-3 py-2"><Pill tone={po.ack_status === 'acknowledged' || po.ack_status === 'revised' ? 'green' : 'amber'}>{po.ack_status}</Pill></td>
               <td className="px-3 py-2">{po.vendor_order_no || '—'}</td>
@@ -548,6 +569,18 @@ function PoTable({ rows, onSave, onSnoozed }) {
                   {logPo === po.po_number ? 'Hide log' : 'Activity log'}
                 </button>
                 {po.ack_overdue && <div className="mt-2"><SnoozeAck poNumber={po.po_number} onDone={onSnoozed} /></div>}
+                {po.freight_unbooked && (
+                  <button
+                    type="button"
+                    className="mt-2 block text-xs text-red-800 underline"
+                    onClick={() => bookFreight.mutate(po.po_number)}
+                  >
+                    Freight not booked — mark booked
+                  </button>
+                )}
+                {po.freight_booked_at && po.supplier_status === 'ready_for_pickup' && (
+                  <div className="mt-2 text-xs text-emerald-800">Freight booked</div>
+                )}
               </td>
             </tr>
           ))}

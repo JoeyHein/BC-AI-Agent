@@ -27,6 +27,7 @@ from app.db.models import (
     OpsActionItem,
     OpsOutboundMessage,
     PackingSlip,
+    SupplierBcChange,
     SupplierConfirmation,
     SupplierConfirmationSource,
     SupplierDateChange,
@@ -53,7 +54,7 @@ def _db():
     )
     for model in (
         SupplierConfirmation, SupplierConfirmationSource, SupplierDateChange,
-        OpsOutboundMessage, OpsActionItem, PackingSlip,
+        SupplierBcChange, OpsOutboundMessage, OpsActionItem, PackingSlip,
     ):
         model.__table__.create(engine)
     return sessionmaker(bind=engine)()
@@ -283,7 +284,7 @@ class TestSupplierApply:
         assert "Sorry for the change" in draft.body_text
         assert draft.context_json["auto_send"] is False
 
-    def test_bc_write_patches_only_expected_receipt_date(self, monkeypatch):
+    def test_flag_on_queues_the_date_instead_of_writing(self, monkeypatch):
         calls = []
 
         class FakeBC:
@@ -293,6 +294,10 @@ class TestSupplierApply:
             def update_purchase_order_line(self, po_id, line_id, data):
                 calls.append({"po_id": po_id, "line_id": line_id, "data": data})
                 return data
+
+            def set_purchase_order_vendor_order_no(self, po_number, vendor_order_no):
+                calls.append((po_number, vendor_order_no))
+                return {}
 
         monkeypatch.setattr(confirm, "bc_client", FakeBC())
         monkeypatch.setattr(confirm.settings, "SUPPLIER_CONFIRM_BC_WRITE", True)
@@ -307,13 +312,15 @@ class TestSupplierApply:
             sales_orders=[], write_bc=True,
         )
         db.commit()
-        assert result["bc_written"] == 1
-        assert calls == [{
-            "po_id": "id-PO-000959",
-            "line_id": "line-PO-000959",
-            "data": {"expectedReceiptDate": "2026-12-04"},
-        }]
-        assert db.query(SupplierDateChange).one().bc_status == "written"
+        assert result["write_bc"] is False
+        assert result["bc_written"] == 0
+        assert result["bc_held"] == 1
+        assert calls == []
+        assert db.query(SupplierDateChange).one().bc_status == "held"
+        pending = db.query(SupplierBcChange).filter_by(status="pending").all()
+        fields = {row.field_name: row.proposed_value for row in pending}
+        assert fields["expected_receipt_date"] == "2026-12-04"
+        assert fields["vendor_order_no"] == "S-ORD116500"
 
     def test_write_bc_true_cannot_override_the_off_switch(self, monkeypatch):
         def _boom(*args, **kwargs):

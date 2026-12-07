@@ -15,6 +15,7 @@ const NAV = {
   '/leads': 'quotes.view',
   '/reviews': 'quotes.view',
   '/door-configurator': ['configurator.use', 'quotes.edit'],
+  '/spring-builder': ['configurator.use', 'quotes.edit'],
   '/production': 'production.view',
   '/shop-tv': ['production.view', 'sales_orders.view'],
   '/cut-work-orders': 'production.view',
