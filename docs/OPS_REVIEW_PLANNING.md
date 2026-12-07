@@ -1,6 +1,6 @@
 # Ops review — late orders, supplier dates, customer drafts, packing slips
 
-Four changes from the weekly ops review. None of them email a customer or a supplier on their own. Business Central is patched only on the purchase-order line field `expectedReceiptDate`, and only when that write is turned on.
+Four changes from the weekly ops review. None of them email a customer or a supplier on their own. A supplier date or Vendor Order No. is written to Business Central only after that one change is approved.
 
 ## 1. Morning planning email
 
@@ -29,16 +29,26 @@ A purchase order still to receive is flagged **3 Alberta business days** after i
 
 Open Distribution normally leaves a sent purchase order in Draft. Draft is not "unsent". A PO counts as sent when Business Central status is no longer Draft, **or** the portal has a send: the order tracker `sent_at`, an activity row `po_emailed`, or `POAgentLog.emailed_at`. The clock starts on that send date. An unsent Draft (nightly auto-PO, an Outlook review draft that has not been sent) is not flagged. PO-001103, PO-001104, PO-001085, PO-001108, and PO-001114 are included once one of those send records exists, even while Business Central still says Draft.
 
-The mailbox poll stores the supplier's order number and the promised date on `supplier_confirmations`. The same fields are copied onto the order tracker. Business Central is not patched unless the write flag is on.
+The mailbox poll stores the supplier's order number, the promised date, and the status on `supplier_confirmations`. The same fields are copied onto the order tracker, with a link to the source email. Business Central is not patched by the poll. Each new expected receipt date and each Vendor Order No. is a pending row Joey approves on Planning Flags. Approving one row writes that one field. Rejecting writes nothing.
+
+Status mail covered:
+
+- Upwardor order acknowledgements (`S-ORD`, including PDF filenames) and "orders queued for picking"
+- Nice, Ultra-Lite, Cardinal, Guardian, and Elton confirmations and "ready for pickup" notices
+- Shipped notices (`has shipped`, `shipment notice`, `in transit`)
+
+A purchase order that is ready for pickup and still has no freight booked after 2 Alberta business days is flagged. Marking freight booked on the purchase order, or a later email that says freight is booked, clears it. Repeating the same email does not create a second row.
 
 | Variable | Default | What it does |
 |---|---|---|
 | `SUPPLIER_CONFIRM_INTAKE_ENABLED` | `true` | Scheduled mailbox poll. Set `false` to stop it. `POST /api/admin/ops-dispatch/supplier-confirmations/run` works either way. If production already has this set to `false` in the environment, remove that line or set it to `true`. |
-| `SUPPLIER_CONFIRM_BC_WRITE` | `false` | PATCH `expectedReceiptDate` on outstanding lines of the matched PO. Leave this off. Off means the date is stored and logged as `held`. |
+| `SUPPLIER_CONFIRM_BC_WRITE` | `false` | Kept so older environments still parse. It does not patch Business Central. Approval is the only write. |
 | `SUPPLIER_CONFIRM_LOOKBACK_HOURS` | `72` | How far back each poll looks. |
 | `PLANNING_INTERNAL_LEAD_DAYS` | `3` | Business days added to the supplier date when deciding lateness. |
 
-The run endpoint takes `write_bc` (default `false`). `SUPPLIER_CONFIRM_BC_WRITE` is a hard off: passing `write_bc=true` does not patch Business Central while that flag is false. When the flag is on, the patch is still only `expectedReceiptDate`, and it is logged. The run, ingest, and packing-slip approve routes are admin-only (`users.manage`). Reading Planning Flags is not.
+`write_bc=true` on the run or ingest route does not patch Business Central. `POST /api/admin/ops-dispatch/bc-changes/{id}/approve` writes that one expected receipt date or Vendor Order No. The run, ingest, and approve routes are admin-only (`users.manage`). Reading Planning Flags is not.
+
+The older Upwardor acknowledgement job (`VENDOR_ACK_BC_WRITEBACK`) can still write Vendor Order No. on its own when that flag is on. This reader's suggestions are separate and stay pending until approved.
 
 ## 3. Customer update when a date moves
 
@@ -77,6 +87,8 @@ No purchase order:
 
 `g2h3i4j5k6l7` creates `supplier_confirmations`, `supplier_confirmation_sources`, `supplier_date_changes`, and `packing_slips`, and inserts the O'Regan draft when `ops_outbound_messages` already exists.
 
+`h4i5j6k7l8m9` adds supplier status and the source-email link, the freight-booked time on the order tracker, and `supplier_bc_changes` for the approval queue.
+
 No new migration for the follow-ups, the link check, the Draft-sent rule, or the customer-update recipient. Those use the tables above plus the order tracker.
 
 ## Who can read the tracker
@@ -85,8 +97,8 @@ The weekly review was denied on the order tracker, the approval queue, and the p
 
 - A staff login with `production.view`, `purchase_orders.view`, or `sales_orders.view` can GET `/api/ops/tracker`, `/api/ops/messages`, `/api/ops/weekly-summary`, and `/api/admin/ops-dispatch`.
 - An automation service key with `orders:read` or `purchasing:read` can GET those same routes.
-- POST approve, reject, and the supplier-confirmation run stay off the service-key list. For a staff login they also require `users.manage`. A purchasing or production login can read Planning Flags and cannot approve a packing slip or pass `write_bc=true`.
-- Approving a customer update still requires the existing send permission, and it still refuses a draft with no recipient. `SUPPLIER_CONFIRM_BC_WRITE` stays off, and a request cannot override that.
+- POST approve, reject, and the supplier-confirmation run stay off the service-key list. For a staff login they also require `users.manage`. A purchasing or production login can read Planning Flags and cannot approve a packing slip or a Business Central change.
+- Approving a customer update still requires the existing send permission, and it still refuses a draft with no recipient. Supplier mail does not write to Business Central until that one change is approved.
 
 ```bash
 cd backend && python -m alembic upgrade head

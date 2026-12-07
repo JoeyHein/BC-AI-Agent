@@ -376,6 +376,8 @@ def _record_reply(db: Session, match: dict, stock_lookup: Callable[[str], dict])
                 sender_email=match.get("from_email") or "",
                 subject=match.get("subject") or "",
                 source_email_id=match.get("message_id") or "",
+                web_link=match.get("web_link") or "",
+                body=match.get("text") or "",
             )
         except Exception:
             logger.warning("Could not store supplier confirmation for %s", po.po_number)

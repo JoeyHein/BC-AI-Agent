@@ -26,6 +26,7 @@ from app.db.models import OpsOutboundMessage, User
 from app.integrations.bc.client import bc_client
 from app.integrations.email.client import graph_client
 from app.services.auth_service import auth_service
+from app.services.supplier_confirmation_service import mark_freight_booked
 from app.services.ops_tracker_service import (
     Actor,
     OpsTrackerError,
@@ -315,6 +316,21 @@ async def snooze_po_ack(
 ):
     """Hide a missing acknowledgement until the follow-up date. Does not send email."""
     return _run(db, lambda: snooze_ack(db, po_number, body.follow_up_on, _actor(user)))
+
+
+@router.post("/tracker/pos/{po_number}/freight-booked")
+async def book_po_freight(
+    po_number: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_admin),
+):
+    """Record that freight is booked for a ready-for-pickup purchase order."""
+    try:
+        payload = mark_freight_booked(db, po_number, _actor(user))
+        db.commit()
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return payload
 
 
 @router.get("/upwardor-recon")

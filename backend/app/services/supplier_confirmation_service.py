@@ -1,12 +1,13 @@
-"""Store supplier confirmations and, when enabled, write the expected
-receipt date onto the matching purchase order.
+"""Store supplier confirmations and queue Business Central changes.
 
-Business Central writes are limited to ``expectedReceiptDate`` on
-outstanding purchase-order lines. The supplier's own order number is
-stored here and is not written to Business Central by this module.
-Nothing in this module sends email. A date that pushes a sales order
-past the customer's requested date becomes a customer-update draft on
-the existing approval queue.
+The mailbox poll stores the supplier order number, the promised date,
+and the status (acknowledged, queued for picking, ready for pickup,
+shipped) on the purchase-order tracker, with a link to the source email.
+It does not patch Business Central. Each expected receipt date and each
+Vendor Order No. is a row in ``supplier_bc_changes`` until Joey approves
+that one row. Nothing in this module sends email. A date that pushes a
+sales order past the customer's requested date becomes a customer-update
+draft on the existing approval queue.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from app.config import settings
 from app.db.models import (
     OpsActionItem,
     OpsOutboundMessage,
+    SupplierBcChange,
     SupplierConfirmation,
     SupplierConfirmationSource,
     SupplierDateChange,
@@ -41,28 +43,34 @@ from app.services.late_orders import (
     po_was_sent,
 )
 from app.services.supplier_confirmation_parser import (
+    MAIL_STATUS_LABELS,
+    MAIL_STATUS_RANK,
     ParsedSupplierConfirmation,
+    detect_mail_status,
+    freight_is_booked,
     is_supplier_confirmation_email,
+    known_supplier_sender,
     message_body,
     parse_supplier_message,
 )
 from app.services.vendor_ack_intake_service import configured_mailboxes, pdf_bytes_to_text
-from app.services.vendor_ack_parser import po_base
+from app.services.vendor_ack_parser import po_base, po_suffix
 
 logger = logging.getLogger(__name__)
 
 CONFIRM_WAIT_BUSINESS_DAYS = 3
+FREIGHT_WAIT_BUSINESS_DAYS = 2
 OREGAN_DEDUPE = "customer:SO-001295:2026-12-04:supplier-seed"
 OREGAN_EXPECTED = date(2026, 12, 4)
 _BODY_ATTACHMENT = "(body)"
 
 
 def bc_write_enabled(explicit: Optional[bool] = None) -> bool:
-    """Whether this call may PATCH expectedReceiptDate.
+    """Whether an unattended caller may PATCH Business Central.
 
-    ``SUPPLIER_CONFIRM_BC_WRITE`` is a hard off. Passing ``write_bc=True``
-    on the run or ingest route cannot turn a write on while the flag is false.
-    When the flag is on, an explicit ``False`` still skips that one call.
+    The mailbox poll does not. Approval is the only write. The flag stays
+    a hard off for anything that still consults it: ``write_bc=true`` cannot
+    turn a poll into a write.
     """
     if not settings.SUPPLIER_CONFIRM_BC_WRITE:
         return False
@@ -118,6 +126,16 @@ def _log_change(
     bc_error: Optional[str] = None,
     detail: Optional[str] = None,
 ) -> SupplierDateChange:
+    if bc_status in {"held", "written", "unchanged", "pending"}:
+        last = (
+            db.query(SupplierDateChange)
+            .filter(SupplierDateChange.po_number == po_number)
+            .filter(SupplierDateChange.bc_status == bc_status)
+            .order_by(SupplierDateChange.id.desc())
+            .first()
+        )
+        if last is not None and last.new_date == new_date and (last.bc_error or None) == (bc_error or None):
+            return last
     row = SupplierDateChange(
         po_number=po_number,
         supplier_order_no=supplier_order_no,
@@ -183,6 +201,7 @@ def _upsert_confirmation(
     source_email_id: str,
     sender_email: str,
     subject: str,
+    web_link: str = "",
 ) -> SupplierConfirmation:
     key = _dedupe(parsed.vendor_key, parsed.supplier_order_no, po_number)
     row = db.query(SupplierConfirmation).filter_by(dedupe_key=key).one_or_none()
@@ -204,9 +223,25 @@ def _upsert_confirmation(
     row.sender_email = sender_email or row.sender_email
     row.subject = (subject or "")[:300] or row.subject
     row.status = "stored" if row.our_po_number else "pending"
+    _apply_mail_status(row, parsed.mail_status or "acknowledged", web_link, now)
     row.updated_at = now
     db.flush()
     return row
+
+
+def _apply_mail_status(row, incoming: str, web_link: str, now: datetime) -> None:
+    """Advance status. A later acknowledgement does not wipe ready-for-pickup."""
+    status = incoming if incoming in MAIL_STATUS_RANK else "acknowledged"
+    current = getattr(row, "mail_status", None) or ""
+    if MAIL_STATUS_RANK.get(status, 0) < MAIL_STATUS_RANK.get(current, 0):
+        return
+    if status != current:
+        row.status_at = now
+    elif getattr(row, "status_at", None) is None:
+        row.status_at = now
+    row.mail_status = status
+    if web_link:
+        row.source_web_link = web_link[:500]
 
 
 def _match_po_by_supplier(db: Session, supplier_no: Optional[str]) -> Optional[str]:
@@ -466,16 +501,21 @@ def apply_confirmations(
     source_email_id: str = "",
     sender_email: str = "",
     subject: str = "",
+    web_link: str = "",
     lead_days: Optional[int] = None,
 ) -> dict:
-    """Store rows, log date decisions, and optionally PATCH Business Central.
+    """Store rows and queue Business Central changes. Does not patch Business Central.
 
-    Customer drafts are queued and not sent. ``write_bc`` defaults to
-    SUPPLIER_CONFIRM_BC_WRITE (off).
+    ``write_bc`` is accepted so older callers keep working. It does not
+    write. Approving a queued change is the only write. Customer drafts
+    are queued and not sent.
     """
     from app.services.late_orders import internal_lead_days, sales_orders_on_po
 
-    do_write = bc_write_enabled(write_bc)
+    if write_bc:
+        logger.info(
+            "[SupplierConfirm] write_bc was requested. The date is queued for approval instead."
+        )
     lead = internal_lead_days(lead_days)
     placeholders = placeholder_dates(purchase_orders or [])
     indexed = _po_index(purchase_orders or [])
@@ -486,8 +526,9 @@ def apply_confirmations(
         "bc_held": 0,
         "bc_failed": 0,
         "bc_unchanged": 0,
+        "bc_suggested": 0,
         "customer_drafts": 0,
-        "write_bc": do_write,
+        "write_bc": False,
     }
     so_by_po: Dict[str, List[str]] = {}
     for po in purchase_orders or []:
@@ -507,24 +548,46 @@ def apply_confirmations(
                 source_email_id=source_email_id,
                 sender_email=sender_email,
                 subject=subject,
+                web_link=web_link,
             )
             summary["pending"] += 1
             continue
+        skip_vendor_order = any(po_suffix(number) for number in (parsed.po_numbers or []))
         for po_number in targets:
-            row = _upsert_confirmation(
+            tracked = _tracked_po(db, po_number)
+            before_vendor = (tracked.vendor_order_no or "") if tracked else ""
+            po = indexed.get(po_number)
+            previous = _previous_date(db, po_number, po, placeholders)
+            _upsert_confirmation(
                 db, parsed, po_number,
                 source_email_id=source_email_id,
                 sender_email=sender_email,
                 subject=subject,
+                web_link=web_link,
             )
             summary["stored"] += 1
+            summary["bc_suggested"] += _queue_field_suggestions(
+                db,
+                po_number=po_number,
+                parsed=parsed,
+                before_vendor=before_vendor,
+                before_date=previous,
+                source_email_id=source_email_id,
+                web_link=web_link,
+                subject=subject,
+                skip_vendor_order=skip_vendor_order,
+            )
             _mirror_confirmation_to_tracker(
                 db, po_number, parsed.supplier_order_no, parsed.expected_date,
+                mail_status=parsed.mail_status,
+                web_link=web_link,
+                freight_booked=parsed.freight_booked,
+                message_id=source_email_id,
+                subject=subject,
+                sender_email=sender_email,
             )
             if not parsed.expected_date:
                 continue
-            po = indexed.get(po_number)
-            previous = _previous_date(db, po_number, po, placeholders)
             if previous == parsed.expected_date:
                 _log_change(
                     db,
@@ -537,55 +600,17 @@ def apply_confirmations(
                 )
                 summary["bc_unchanged"] += 1
                 continue
-            if not do_write:
-                _log_change(
-                    db,
-                    po_number=po_number,
-                    supplier_order_no=parsed.supplier_order_no,
-                    previous=previous,
-                    new_date=parsed.expected_date,
-                    bc_status="held",
-                    detail="SUPPLIER_CONFIRM_BC_WRITE is off. Date stored, Business Central not patched.",
-                )
-                summary["bc_held"] += 1
-                changed = True
-            else:
-                try:
-                    result = _write_expected_date(po_number, parsed.expected_date)
-                except Exception as exc:
-                    _log_change(
-                        db,
-                        po_number=po_number,
-                        supplier_order_no=parsed.supplier_order_no,
-                        previous=previous,
-                        new_date=parsed.expected_date,
-                        bc_status="failed",
-                        bc_error=str(exc)[:2000],
-                    )
-                    summary["bc_failed"] += 1
-                    row.status = "failed"
-                    continue
-                if result["updated"]:
-                    status = "written"
-                    summary["bc_written"] += 1
-                elif result["unchanged"]:
-                    status = "unchanged"
-                    summary["bc_unchanged"] += 1
-                else:
-                    status = "skipped"
-                _log_change(
-                    db,
-                    po_number=po_number,
-                    supplier_order_no=parsed.supplier_order_no,
-                    previous=previous,
-                    new_date=parsed.expected_date,
-                    bc_status=status,
-                    detail=(
-                        f"Patched expectedReceiptDate on {len(result['updated'])} line(s)"
-                        if result["updated"] else "No outstanding line needed a new date"
-                    ),
-                )
-                changed = status == "written"
+            _log_change(
+                db,
+                po_number=po_number,
+                supplier_order_no=parsed.supplier_order_no,
+                previous=previous,
+                new_date=parsed.expected_date,
+                bc_status="held",
+                detail="Date stored. Business Central is updated only after this change is approved.",
+            )
+            summary["bc_held"] += 1
+            changed = True
             sos = list(parsed.our_so_numbers or [])
             for so in so_by_po.get(po_number, []):
                 if so not in sos:
@@ -729,34 +754,201 @@ def apply_portal_sent_dates(db: Optional[Session], purchase_orders: Sequence[dic
     return stamped
 
 
+def _tracked_po(db: Session, po_number: str):
+    if "ops_tracked_pos" not in _tables(db):
+        return None
+    from app.db.models import OpsTrackedPo
+    return (
+        db.query(OpsTrackedPo)
+        .filter(OpsTrackedPo.po_number == po_number)
+        .one_or_none()
+    )
+
+
 def _mirror_confirmation_to_tracker(
     db: Session,
     po_number: str,
     supplier_order_no: Optional[str],
     expected: Optional[date],
+    *,
+    mail_status: str = "acknowledged",
+    web_link: str = "",
+    freight_booked: bool = False,
+    message_id: str = "",
+    subject: str = "",
+    sender_email: str = "",
 ) -> None:
-    """Record the ack on the order tracker. Does not call Business Central."""
-    if "ops_tracked_pos" not in _tables(db):
-        return
-    if not supplier_order_no and not expected:
-        return
-    from app.db.models import OpsTrackedPo
-    row = (
-        db.query(OpsTrackedPo)
-        .filter(OpsTrackedPo.po_number == po_number)
-        .one_or_none()
-    )
+    """Record the supplier mail on the order tracker. Does not call Business Central."""
+    row = _tracked_po(db, po_number)
     if row is None:
         return
+    if not supplier_order_no and not expected and not mail_status and not web_link:
+        return
+    now = datetime.utcnow()
     if supplier_order_no and not (row.vendor_order_no or "").strip():
-        row.vendor_order_no = supplier_order_no
-    if expected and row.expected_date != expected:
-        row.expected_date = expected
-    row.ack_status = "acknowledged"
-    if row.ack_received_at is None:
-        row.ack_received_at = datetime.utcnow()
-    row.ack_snooze_until = None
-    row.updated_at = datetime.utcnow()
+        row.vendor_order_no = supplier_order_no[:40]
+    if expected:
+        row.supplier_promised_date = expected
+        if row.expected_date != expected:
+            row.expected_date = expected
+    status = mail_status if mail_status in MAIL_STATUS_RANK else "acknowledged"
+    current = row.supplier_status or ""
+    if MAIL_STATUS_RANK.get(status, 0) >= MAIL_STATUS_RANK.get(current, 0):
+        if status != current:
+            row.supplier_status_at = now
+        elif row.supplier_status_at is None:
+            row.supplier_status_at = now
+        row.supplier_status = status
+        if web_link:
+            row.source_email_url = web_link[:500]
+        if row.ack_status not in {"revised", "cancelled", "not_required"}:
+            row.ack_status = "acknowledged"
+        if row.ack_received_at is None:
+            row.ack_received_at = now
+        row.ack_snooze_until = None
+        if not row.lifecycle_locked:
+            if status == "shipped":
+                row.lifecycle = "shipped"
+            elif row.lifecycle in {None, "", "drafted", "waiting_ack"}:
+                row.lifecycle = "acknowledged"
+    if freight_booked and row.freight_booked_at is None:
+        row.freight_booked_at = now
+    row.updated_at = now
+    _note_supplier_status(
+        db, row,
+        mail_status=status,
+        supplier_order_no=supplier_order_no,
+        expected=expected,
+        web_link=web_link,
+        message_id=message_id,
+        subject=subject,
+        sender_email=sender_email,
+    )
+
+
+def _note_supplier_status(
+    db: Session,
+    po,
+    *,
+    mail_status: str,
+    supplier_order_no: Optional[str],
+    expected: Optional[date],
+    web_link: str,
+    message_id: str,
+    subject: str,
+    sender_email: str,
+) -> None:
+    if "ops_activity" not in _tables(db):
+        return
+    from app.services.ops_tracker_service import Actor, record_activity
+
+    label = MAIL_STATUS_LABELS.get(mail_status, mail_status or "Acknowledged")
+    bits = [f"{po.vendor_name or 'Supplier'} {label.lower()} {po.po_number}."]
+    if supplier_order_no:
+        bits.append(f"Confirmation {supplier_order_no}.")
+    if expected:
+        bits.append(f"Promised {expected.isoformat()}.")
+    record_activity(
+        db,
+        event_type="supplier_status",
+        direction="inbound",
+        body=" ".join(bits),
+        so_number=(po.so_numbers_json or [None])[0],
+        po_number=po.po_number,
+        vendor_number=po.vendor_number,
+        vendor_name=po.vendor_name,
+        actor=Actor(email=sender_email or po.vendor_name, source="graph"),
+        dedupe_key=f"supplier-status:{po.po_number}:{message_id or (subject or '')[:80]}:{mail_status}",
+        web_link=web_link or None,
+        message_id=message_id or None,
+    )
+
+
+def _ensure_bc_suggestion(
+    db: Session,
+    *,
+    po_number: str,
+    field_name: str,
+    current: Optional[str],
+    proposed: Optional[str],
+    supplier_order_no: Optional[str],
+    source_email_id: str,
+    web_link: str,
+    subject: str,
+) -> bool:
+    """Queue one field. The same proposal is not inserted again."""
+    if "supplier_bc_changes" not in _tables(db):
+        return False
+    proposed_text = (proposed or "").strip()
+    current_text = (current or "").strip()
+    if not proposed_text or proposed_text == current_text:
+        return False
+    key = f"{po_number}|{field_name}|{proposed_text}"
+    existing = db.query(SupplierBcChange).filter_by(dedupe_key=key).one_or_none()
+    now = datetime.utcnow()
+    if existing is not None:
+        if existing.status == "pending" and web_link and not existing.source_web_link:
+            existing.source_web_link = web_link[:500]
+            existing.updated_at = now
+        return False
+    db.add(SupplierBcChange(
+        dedupe_key=key,
+        po_number=po_number,
+        field_name=field_name,
+        current_value=current_text or None,
+        proposed_value=proposed_text[:80],
+        supplier_order_no=(supplier_order_no or None),
+        source_email_id=source_email_id or None,
+        source_web_link=(web_link or "")[:500] or None,
+        subject=(subject or "")[:300] or None,
+        status="pending",
+        created_at=now,
+        updated_at=now,
+    ))
+    db.flush()
+    return True
+
+
+def _queue_field_suggestions(
+    db: Session,
+    *,
+    po_number: str,
+    parsed: ParsedSupplierConfirmation,
+    before_vendor: str,
+    before_date: Optional[date],
+    source_email_id: str,
+    web_link: str,
+    subject: str,
+    skip_vendor_order: bool = False,
+) -> int:
+    queued = 0
+    if parsed.supplier_order_no and not skip_vendor_order:
+        if _ensure_bc_suggestion(
+            db,
+            po_number=po_number,
+            field_name="vendor_order_no",
+            current=before_vendor,
+            proposed=parsed.supplier_order_no,
+            supplier_order_no=parsed.supplier_order_no,
+            source_email_id=source_email_id,
+            web_link=web_link,
+            subject=subject,
+        ):
+            queued += 1
+    if parsed.expected_date and parsed.expected_date != before_date:
+        if _ensure_bc_suggestion(
+            db,
+            po_number=po_number,
+            field_name="expected_receipt_date",
+            current=before_date.isoformat() if before_date else "",
+            proposed=parsed.expected_date.isoformat(),
+            supplier_order_no=parsed.supplier_order_no,
+            source_email_id=source_email_id,
+            web_link=web_link,
+            subject=subject,
+        ):
+            queued += 1
+    return queued
 
 
 def store_mail_acknowledgement(
@@ -769,33 +961,75 @@ def store_mail_acknowledgement(
     sender_email: str = "",
     subject: str = "",
     source_email_id: str = "",
+    web_link: str = "",
+    body: str = "",
 ) -> Optional[int]:
     """Store a promised date and acknowledgement number read from email.
 
     Portal only. Does not patch Business Central and does not send mail.
+    A new date or vendor order number is queued for approval.
     """
     if "supplier_confirmations" not in _tables(db):
         return None
     if not po_number and not supplier_order_no and not expected_date:
         return None
     vendor = (vendor_name or "supplier").strip().lower()[:40] or "supplier"
+    status = detect_mail_status(subject, body)
     parsed = ParsedSupplierConfirmation(
         vendor_key=vendor,
         supplier_order_no=supplier_order_no,
         po_numbers=[po_number] if po_number else [],
         expected_date=expected_date,
         source="acknowledgement",
+        mail_status=status,
+        freight_booked=freight_is_booked(subject, body),
+    )
+    number = po_base(po_number) if po_number else None
+    tracked = _tracked_po(db, number) if number else None
+    before_vendor = (tracked.vendor_order_no or "") if tracked else ""
+    before_date = tracked.expected_date if tracked and tracked.expected_date else (
+        _previous_date(db, number, None, set()) if number else None
     )
     row = _upsert_confirmation(
         db,
         parsed,
-        po_number or None,
+        number,
         source_email_id=source_email_id,
         sender_email=sender_email,
         subject=subject,
+        web_link=web_link,
     )
-    if po_number:
-        _mirror_confirmation_to_tracker(db, po_number, supplier_order_no, expected_date)
+    if number:
+        _mirror_confirmation_to_tracker(
+            db, number, supplier_order_no, expected_date,
+            mail_status=status,
+            web_link=web_link,
+            freight_booked=parsed.freight_booked,
+            message_id=source_email_id,
+            subject=subject,
+            sender_email=sender_email,
+        )
+        _queue_field_suggestions(
+            db,
+            po_number=number,
+            parsed=parsed,
+            before_vendor=before_vendor,
+            before_date=before_date,
+            source_email_id=source_email_id,
+            web_link=web_link,
+            subject=subject,
+            skip_vendor_order=bool(po_suffix(po_number)),
+        )
+        if expected_date and expected_date != before_date:
+            _log_change(
+                db,
+                po_number=number,
+                supplier_order_no=supplier_order_no,
+                previous=before_date,
+                new_date=expected_date,
+                bc_status="held",
+                detail="Date stored. Business Central is updated only after this change is approved.",
+            )
     db.flush()
     return row.id
 
@@ -912,7 +1146,12 @@ def ingest_messages(
     mailbox: str = "",
     lead_days: Optional[int] = None,
 ) -> dict:
-    """Parse already-fetched messages. Attachments may include ``contentBytes``."""
+    """Parse already-fetched messages. Attachments may include ``contentBytes``.
+
+    ``write_bc`` is ignored. Suggestions stay pending until someone approves one.
+    """
+    if write_bc:
+        logger.info("[SupplierConfirm] ingest write_bc ignored; approval is required")
     summary = {
         "seen": 0,
         "parsed": 0,
@@ -922,13 +1161,15 @@ def ingest_messages(
         "bc_written": 0,
         "bc_held": 0,
         "bc_failed": 0,
+        "bc_suggested": 0,
         "customer_drafts": 0,
-        "write_bc": bc_write_enabled(write_bc),
+        "write_bc": False,
     }
     for email in messages or []:
         message_id = email.get("id") or ""
         subject = email.get("subject") or ""
         sender = ((email.get("from") or {}).get("emailAddress") or {}).get("address") or email.get("sender") or ""
+        web_link = email.get("webLink") or email.get("web_link") or ""
         body = message_body(email)
         attachments = email.get("attachments") or []
         interesting_files = []
@@ -982,13 +1223,14 @@ def ingest_messages(
                 parsed,
                 purchase_orders=purchase_orders,
                 sales_orders=sales_orders,
-                write_bc=write_bc,
+                write_bc=False,
                 source_email_id=message_id,
                 sender_email=sender,
                 subject=subject,
+                web_link=web_link,
                 lead_days=lead_days,
             )
-            for key in ("stored", "pending", "bc_written", "bc_held", "bc_failed", "customer_drafts"):
+            for key in ("stored", "pending", "bc_written", "bc_held", "bc_failed", "bc_suggested", "customer_drafts"):
                 summary[key] += applied.get(key, 0)
     db.commit()
     return summary
@@ -1017,8 +1259,9 @@ def process_inbox(db: Session, *, write_bc: Optional[bool] = None) -> dict:
         "parsed": 0,
         "bc_written": 0,
         "bc_held": 0,
+        "bc_suggested": 0,
         "customer_drafts": 0,
-        "write_bc": bc_write_enabled(write_bc),
+        "write_bc": False,
     }
     for mailbox in configured_mailboxes():
         try:
@@ -1032,13 +1275,18 @@ def process_inbox(db: Session, *, write_bc: Optional[bool] = None) -> dict:
             subject = message.get("subject") or ""
             body = message_body(message)
             sender = ((message.get("from") or {}).get("emailAddress") or {}).get("address") or ""
-            if not is_supplier_confirmation_email(subject, body, sender):
+            interesting = is_supplier_confirmation_email(subject, body, sender)
+            if not interesting and not known_supplier_sender(sender):
                 continue
             try:
                 atts = graph_client.get_message_attachments(mailbox, message_id) if message_id else []
             except Exception as exc:
                 logger.warning("[SupplierConfirm] attachments failed: %s", exc)
                 atts = []
+            if not interesting:
+                names = " ".join((att.get("name") or "") for att in (atts or []))
+                if not is_supplier_confirmation_email(subject, body, sender, names):
+                    continue
             message = dict(message)
             message["attachments"] = atts or []
             hydrated.append(message)
@@ -1051,7 +1299,7 @@ def process_inbox(db: Session, *, write_bc: Optional[bool] = None) -> dict:
             mailbox=mailbox,
         )
         totals["mailboxes"].append(mailbox)
-        for key in ("stored", "parsed", "bc_written", "bc_held", "customer_drafts"):
+        for key in ("stored", "parsed", "bc_written", "bc_held", "bc_suggested", "customer_drafts"):
             totals[key] += result.get(key, 0)
     return totals
 
@@ -1099,9 +1347,211 @@ def list_confirmations(db: Session, limit: int = 200) -> List[dict]:
             "sender_email": row.sender_email,
             "subject": row.subject,
             "status": row.status,
+            "mail_status": row.mail_status,
+            "mail_status_label": MAIL_STATUS_LABELS.get(row.mail_status or "", ""),
+            "source_web_link": row.source_web_link,
+            "status_at": row.status_at.isoformat() if row.status_at else None,
         }
         for row in rows
     ]
+
+
+def _bc_change_dict(row: SupplierBcChange) -> dict:
+    labels = {
+        "expected_receipt_date": "Expected receipt date",
+        "vendor_order_no": "Vendor Order No.",
+    }
+    return {
+        "id": row.id,
+        "po_number": row.po_number,
+        "field_name": row.field_name,
+        "field_label": labels.get(row.field_name, row.field_name),
+        "current_value": row.current_value,
+        "proposed_value": row.proposed_value,
+        "supplier_order_no": row.supplier_order_no,
+        "source_email_id": row.source_email_id,
+        "source_web_link": row.source_web_link,
+        "subject": row.subject,
+        "status": row.status,
+        "bc_error": row.bc_error,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "approved_at": row.approved_at.isoformat() if row.approved_at else None,
+    }
+
+
+def list_bc_changes(db: Session, *, include_closed: bool = False, limit: int = 200) -> List[dict]:
+    if "supplier_bc_changes" not in _tables(db):
+        return []
+    query = db.query(SupplierBcChange)
+    if not include_closed:
+        query = query.filter(SupplierBcChange.status.in_(["pending", "failed"]))
+    rows = query.order_by(SupplierBcChange.id.desc()).limit(limit).all()
+    return [_bc_change_dict(row) for row in rows]
+
+
+def approve_bc_change(db: Session, change_id: int, user_id: Optional[int] = None) -> dict:
+    """Write one queued field to Business Central. This is the only write."""
+    if "supplier_bc_changes" not in _tables(db):
+        raise LookupError("Supplier changes are not available")
+    row = db.query(SupplierBcChange).filter_by(id=change_id).one_or_none()
+    if row is None:
+        raise LookupError("That change was not found")
+    if row.status == "written":
+        return _bc_change_dict(row)
+    if row.status == "rejected":
+        raise ValueError("That change was rejected")
+    if row.status not in {"pending", "failed"}:
+        raise ValueError("That change is not waiting for approval")
+    try:
+        if row.field_name == "expected_receipt_date":
+            new_date = parse_date(row.proposed_value)
+            if new_date is None:
+                raise ValueError("The proposed receipt date is not a date")
+            result = _write_expected_date(row.po_number, new_date)
+            wrote = bool(result["updated"])
+            _log_change(
+                db,
+                po_number=row.po_number,
+                supplier_order_no=row.supplier_order_no,
+                previous=parse_date(row.current_value),
+                new_date=new_date,
+                bc_status="written" if wrote else "unchanged",
+                detail=(
+                    f"Approved. Patched expectedReceiptDate on {len(result['updated'])} line(s)."
+                    if wrote else "Approved. No outstanding line needed a new date."
+                ),
+            )
+            tracked = _tracked_po(db, row.po_number)
+            if tracked is not None:
+                tracked.expected_date = new_date
+                tracked.supplier_promised_date = new_date
+                tracked.updated_at = datetime.utcnow()
+        elif row.field_name == "vendor_order_no":
+            bc_client.set_purchase_order_vendor_order_no(row.po_number, row.proposed_value)
+            tracked = _tracked_po(db, row.po_number)
+            if tracked is not None:
+                tracked.vendor_order_no = row.proposed_value[:40]
+                tracked.updated_at = datetime.utcnow()
+        else:
+            raise ValueError(f"Unknown Business Central field {row.field_name}")
+    except Exception as exc:
+        row.status = "failed"
+        row.bc_error = str(exc)[:2000]
+        row.updated_at = datetime.utcnow()
+        db.flush()
+        raise
+    row.status = "written"
+    row.bc_error = None
+    row.approved_at = datetime.utcnow()
+    row.approved_by_user_id = user_id
+    row.updated_at = datetime.utcnow()
+    db.flush()
+    return _bc_change_dict(row)
+
+
+def reject_bc_change(db: Session, change_id: int, user_id: Optional[int] = None) -> dict:
+    """Drop one queued change. Does not call Business Central."""
+    if "supplier_bc_changes" not in _tables(db):
+        raise LookupError("Supplier changes are not available")
+    row = db.query(SupplierBcChange).filter_by(id=change_id).one_or_none()
+    if row is None:
+        raise LookupError("That change was not found")
+    if row.status == "written":
+        raise ValueError("That change is already in Business Central")
+    if row.status != "rejected":
+        row.status = "rejected"
+        row.approved_at = datetime.utcnow()
+        row.approved_by_user_id = user_id
+        row.updated_at = datetime.utcnow()
+        db.flush()
+    return _bc_change_dict(row)
+
+
+def freight_pickup_flags(db: Session, today: Optional[date] = None) -> List[dict]:
+    """Ready-for-pickup purchase orders with no freight booked after 2 business days."""
+    today = today or date.today()
+    if "supplier_confirmations" not in _tables(db):
+        return []
+    tracker = {}
+    if "ops_tracked_pos" in _tables(db):
+        for tracked in db.query(_tracked_model()).all():
+            key = po_base(tracked.po_number) or tracked.po_number
+            tracker[key] = tracked
+    flags = []
+    seen = set()
+    rows = (
+        db.query(SupplierConfirmation)
+        .filter(SupplierConfirmation.mail_status == "ready_for_pickup")
+        .filter(SupplierConfirmation.our_po_number.isnot(None))
+        .all()
+    )
+    for row in rows:
+        number = po_base(row.our_po_number) or row.our_po_number
+        if not number or number in seen:
+            continue
+        tracked = tracker.get(number)
+        if tracked is not None:
+            if not tracked.bc_open or tracked.fully_received or tracked.freight_booked_at:
+                continue
+            if tracked.supplier_status and tracked.supplier_status != "ready_for_pickup":
+                continue
+            anchor = tracked.supplier_status_at or row.status_at or row.updated_at
+            vendor = tracked.vendor_name or row.vendor_key
+            link = tracked.source_email_url or row.source_web_link
+        else:
+            anchor = row.status_at or row.updated_at
+            vendor = row.vendor_key
+            link = row.source_web_link
+        if anchor is None:
+            continue
+        anchor_day = anchor.date() if isinstance(anchor, datetime) else anchor
+        days = business_days_between(anchor_day, today)
+        if days < FREIGHT_WAIT_BUSINESS_DAYS:
+            continue
+        seen.add(number)
+        flags.append({
+            "po_number": number,
+            "vendor": vendor or "",
+            "supplier_order_no": row.supplier_order_no,
+            "ready_on": anchor_day.isoformat(),
+            "business_days": days,
+            "source_email_url": link,
+            "reason": f"Ready for pickup for {days} business days and freight is not booked",
+        })
+    flags.sort(key=lambda item: (item["ready_on"], item["po_number"]))
+    return flags
+
+
+def _tracked_model():
+    from app.db.models import OpsTrackedPo
+    return OpsTrackedPo
+
+
+def mark_freight_booked(db: Session, po_number: str, actor=None) -> dict:
+    """Record that freight is booked. A second call keeps the original time."""
+    number = po_base(po_number) or (po_number or "").strip().upper()
+    row = _tracked_po(db, number)
+    if row is None:
+        raise LookupError(f"No tracked purchase order {number}")
+    if row.freight_booked_at is None:
+        row.freight_booked_at = datetime.utcnow()
+        row.updated_at = datetime.utcnow()
+        if "ops_activity" in _tables(db):
+            from app.services.ops_tracker_service import Actor, record_activity
+            record_activity(
+                db,
+                event_type="freight_booked",
+                body=f"Freight booked for {number}.",
+                po_number=number,
+                vendor_name=row.vendor_name,
+                actor=actor or Actor(email="portal", source="portal"),
+                dedupe_key=f"freight-booked:{number}:{row.freight_booked_at.isoformat()}",
+            )
+    db.flush()
+    return {
+        "po_number": number,
+        "freight_booked_at": row.freight_booked_at.isoformat() if row.freight_booked_at else None,
+    }
 
 
 def pending_customer_updates(db: Session) -> List[dict]:
@@ -1215,6 +1665,8 @@ def dispatch_summary(
         "stock_checked": bool(review.get("stock_checked")),
         "confirmations": list_confirmations(db),
         "date_changes": list_changes(db),
+        "bc_changes": list_bc_changes(db),
+        "freight_flags": freight_pickup_flags(db, today=today),
         "customer_updates": pending_customer_updates(db),
         "bc_error": bc_error,
         "flags_enabled": {
