@@ -136,6 +136,7 @@ Read only. Either `orders:read` or `purchasing:read` is enough. Approve, reject,
 | `orders:read` or `purchasing:read` | `GET /api/ops/messages` | Approval queue. Pending mail is not sent by this call. |
 | `orders:read` or `purchasing:read` | `GET /api/ops/actions` | Open to-do items. |
 | `orders:read` or `purchasing:read` | `GET /api/ops/weekly-summary` | Weekly ops review counts. |
+| `orders:read` or `purchasing:read` | `GET /api/ops/weekly-late-updates` | Weekly late-order customer drafts. Reading does not send them. |
 | `orders:read` or `purchasing:read` | `GET /api/admin/ops-dispatch` | Planning flags, follow-ups, unlinked orders, and which intake switches are on. |
 
 ## Still refused
@@ -155,6 +156,7 @@ These stay off the key:
 - `GET /api/auth/users` and any user-management route
 - `POST /api/kpi/recalculate` (admin sign-in only; the saved snapshot is what the key can read)
 - `POST /api/ops/messages/4/approve` and `POST /api/ops/messages/4/reject` (a person approves mail)
+- `POST /api/ops/weekly-late-updates/run` (drafting the weekly customer emails is a staff action; the key can only read the queue)
 - `POST /api/ops/sync`
 - `POST /api/admin/ops-dispatch/supplier-confirmations/run` (admin sign-in only; `write_bc=true` does not patch Business Central while `SUPPLIER_CONFIRM_BC_WRITE` is false)
 - `POST /api/admin/ops-dispatch/supplier-confirmations/ingest`

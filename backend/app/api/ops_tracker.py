@@ -409,6 +409,28 @@ async def post_inbox(
     return _run(db, lambda: feed_mail(db, body.model_dump()))
 
 
+@router.get("/weekly-late-updates")
+async def get_weekly_late_updates(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_admin),
+):
+    """Pending Monday late-order drafts, plus orders that have no contact email."""
+    from app.services.weekly_late_updates import list_weekly_drafts
+
+    return list_weekly_drafts(db)
+
+
+@router.post("/weekly-late-updates/run")
+async def run_weekly_late_updates_now(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_admin),
+):
+    """Draft this week's customer emails. Reads Business Central. Does not send."""
+    from app.services.weekly_late_updates import run_weekly_late_updates
+
+    return _run(db, lambda: run_weekly_late_updates(db, bc=bc_client))
+
+
 @router.get("/messages")
 async def get_messages(
     status: Optional[str] = None,

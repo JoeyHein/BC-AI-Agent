@@ -19,6 +19,8 @@ const LABELS = {
   customer_update_drafted: 'Customer update drafted',
   customer_update_sent: 'Customer update sent',
   customer_update_rejected: 'Customer update rejected',
+  weekly_late_sent: 'Weekly late update sent',
+  weekly_late_skipped: 'Weekly late update skipped',
   sourcing_changed: 'Sourcing',
   follow_up: 'Follow-up',
   po_emailed: 'PO emailed',

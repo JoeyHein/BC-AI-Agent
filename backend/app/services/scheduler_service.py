@@ -233,6 +233,23 @@ class SchedulerService:
         )
         logger.info("✓ Scheduled: Packing slip queue every 30 minutes [default OFF]")
 
+        # Weekly late-order customer drafts. Monday 07:30 America/Edmonton
+        # (Mountain Time: UTC-7 in winter, UTC-6 in summer). Drafts only.
+        # Sending stays on POST /api/ops/messages/{id}/approve.
+        self.scheduler.add_job(
+            func=self._weekly_late_updates_job,
+            trigger=CronTrigger(
+                day_of_week="mon",
+                hour=7,
+                minute=30,
+                timezone="America/Edmonton",
+            ),
+            id="weekly_late_updates",
+            name="Weekly late-order customer drafts — Monday 07:30 America/Edmonton, do not send",
+            replace_existing=True,
+        )
+        logger.info("✓ Scheduled: Weekly late-order drafts Monday 07:30 America/Edmonton (not sent)")
+
         # Shop TV shipping mail. No-op until incoming_email_matching is on.
         # Reads Graph and purchase orders. Does not write to Business Central.
         self.scheduler.add_job(
@@ -530,6 +547,36 @@ class SchedulerService:
             logger.info("Order tracker refresh drafted reminders without sending")
         except Exception as e:
             logger.error(f"Order tracker refresh failed: {e}", exc_info=True)
+            if db is not None:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+        finally:
+            if db is not None:
+                try:
+                    db.close()
+                except Exception:
+                    pass
+
+    def _weekly_late_updates_job(self):
+        """Draft one late-order email per customer. Does not send, and does not write to BC.
+
+        Reads open sales orders and purchase orders, plus the order tracker
+        (supplier confirmations, expected dates, linked POs). Drafts wait on
+        the order-tracker approval queue until someone approves one.
+        """
+        db = None
+        try:
+            db = SessionLocal()
+            from app.integrations.bc.client import bc_client
+            from app.services.weekly_late_updates import run_weekly_late_updates
+
+            result = run_weekly_late_updates(db, bc=bc_client)
+            db.commit()
+            logger.info("Weekly late-order drafts queued without sending: %s", result)
+        except Exception as e:
+            logger.error(f"Weekly late-order drafts failed: {e}", exc_info=True)
             if db is not None:
                 try:
                     db.rollback()

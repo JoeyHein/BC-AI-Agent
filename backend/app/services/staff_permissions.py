@@ -556,7 +556,13 @@ def permission_for(method: str, path: str):
             return ("any", "production.view", "purchase_orders.view")
         return ("any", "production.edit", "purchase_orders.edit")
     if method in _SAFE and (
-        path in ("/api/ops/tracker", "/api/ops/messages", "/api/ops/actions", "/api/ops/weekly-summary")
+        path in (
+            "/api/ops/tracker",
+            "/api/ops/messages",
+            "/api/ops/actions",
+            "/api/ops/weekly-summary",
+            "/api/ops/weekly-late-updates",
+        )
         or path.startswith("/api/ops/tracker/orders/")
     ):
         # The weekly review and purchasing staff read the tracker and the

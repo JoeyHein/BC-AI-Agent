@@ -2002,6 +2002,9 @@ def update_message(db: Session, message_id: int, fields: dict, actor: Actor) -> 
         if not body.strip():
             raise OpsTrackerError("Body is required.")
         _assign(db, message, "message", f"message:{message.id}", "body_text", body, actor, True)
+    ctx = dict(message.context_json or {})
+    ctx["edited"] = True
+    message.context_json = ctx
     message.updated_at = datetime.utcnow()
     db.flush()
     return _message_dict(message)
@@ -2077,8 +2080,36 @@ def approve_message(
                 dedupe_key=f"customer-sent:{message.id}:{po_number or 'so'}",
             )
         _close_customer_action(db, message.dedupe_key, handled=True, actor=actor)
+    if message.kind == "weekly_late_update":
+        _log_weekly_late(db, message, actor, sent=True)
     db.flush()
     return _message_dict(message)
+
+
+def _weekly_so_numbers(message: OpsOutboundMessage) -> List[str]:
+    context = message.context_json or {}
+    numbers: List[str] = []
+    for item in context.get("orders") or []:
+        so_number = (item.get("so_number") or "").strip()
+        if so_number and so_number not in numbers:
+            numbers.append(so_number)
+    if not numbers and message.so_number:
+        numbers.append(message.so_number)
+    return numbers
+
+
+def _log_weekly_late(db: Session, message: OpsOutboundMessage, actor: Actor, *, sent: bool) -> None:
+    verb = "approved and sent" if sent else "skipped and was not sent"
+    event = "weekly_late_sent" if sent else "weekly_late_skipped"
+    for so_number in _weekly_so_numbers(message):
+        record_activity(
+            db,
+            event_type=event,
+            body=f"Weekly late-order update for {so_number} {verb} to {message.to_email or 'no address'}.",
+            so_number=so_number,
+            actor=actor,
+            dedupe_key=f"weekly-late-{event}:{message.id}:{so_number}",
+        )
 
 
 def reject_message(db: Session, message_id: int, actor: Actor) -> dict:
@@ -2110,6 +2141,8 @@ def reject_message(db: Session, message_id: int, actor: Actor) -> dict:
             dedupe_key=f"customer-rejected:{message.id}",
         )
         _close_customer_action(db, message.dedupe_key, handled=True, actor=actor)
+    if message.kind == "weekly_late_update":
+        _log_weekly_late(db, message, actor, sent=False)
     db.flush()
     return _message_dict(message)
 
@@ -2752,6 +2785,7 @@ def default_sender(message: dict) -> None:
         attachments.append(_quote_pdf_attachment(context["bc_quote_number"]))
     html = text_to_html(message["body_text"])
     reply_to = context.get("reply_to_message_id")
+    from_email = ((context.get("from_email") or "").strip() or tracker_mailbox())
     mailbox = context.get("mailbox") or tracker_mailbox()
     to_email = message.get("to_email")
     subject = message.get("subject")
@@ -2765,7 +2799,7 @@ def default_sender(message: dict) -> None:
         graph_client.send_reply(mailbox, reply_to, html, attachments or None)
         return
     graph_client.send_mail(
-        from_email=tracker_mailbox(),
+        from_email=from_email,
         to=to_email,
         subject=subject,
         html_body=html,

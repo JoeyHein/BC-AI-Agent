@@ -83,6 +83,22 @@ No purchase order:
 - A link is the sales order number on the purchase order (external document, your reference, or a line), the same customer PO on both documents, a portal allocation, or a tracker line. Business Central does not return PO comment lines in this tenant, so a hand-keyed PO whose only reference is a comment is not an automatic link.
 - When the open items line up with one purchase order that is not already tied to several other sales orders, the row names that PO as a possible link. Babe Builders SO-001336 / Janus PO-001031 is that shape. The suggestion is not written to Business Central.
 
+## 6. Weekly late-order customer email
+
+Monday at 07:30 America/Edmonton the portal drafts **one email per customer** for open sales orders whose requested delivery date is already past. America/Edmonton is Mountain Time: UTC-7 in winter and UTC-6 in summer. The job only reads Business Central (open sales orders, open purchase orders, and a customer lookup when the sales order has no email). It does not write to Business Central and it does not send mail.
+
+The date in the draft comes from the order tracker when that is better than the purchase-order date: a supplier confirmation, then a tracker expected date, then a real purchase-order expected receipt. A date shared across the open book is not used. If any linked purchase order has no date, the email says the date is unknown.
+
+Drafts are `ops_outbound_messages` with `kind=weekly_late_update`. Review them on **Order Tracker → Late updates** or on **Planning Flags**. Edit, approve, or skip each one. Approve is the only send, and it goes from joey@opendc.ca through the same Graph mail path as the other tracker emails. Skip leaves it unsent for that week. A customer who is still late the next Monday gets a new draft.
+
+Orders with no contact email on the sales order are listed on that page so the address can be fixed in Business Central. A draft with no recipient at all cannot be approved until an address is typed in.
+
+`POST /api/ops/weekly-late-updates/run` writes the drafts immediately. `GET /api/ops/weekly-late-updates` reads the queue. Reading is allowed for `production.view`, `purchase_orders.view`, or `sales_orders.view`. Drafting and sending need `production.edit`. A service key can read the queue and cannot run or approve it.
+
+The older one-order customer drafts (`kind=customer_update`) still queue when a supplier date moves. Those are separate from this weekly email.
+
+No new migration. The drafts use `ops_outbound_messages`.
+
 ## Migration
 
 `g2h3i4j5k6l7` creates `supplier_confirmations`, `supplier_confirmation_sources`, `supplier_date_changes`, and `packing_slips`, and inserts the O'Regan draft when `ops_outbound_messages` already exists.
@@ -95,8 +111,8 @@ No new migration for the follow-ups, the link check, the Draft-sent rule, or the
 
 The weekly review was denied on the order tracker, the approval queue, and the planning-flag switches. That was a gap, not a rule we meant to keep.
 
-- A staff login with `production.view`, `purchase_orders.view`, or `sales_orders.view` can GET `/api/ops/tracker`, `/api/ops/messages`, `/api/ops/weekly-summary`, and `/api/admin/ops-dispatch`.
-- An automation service key with `orders:read` or `purchasing:read` can GET those same routes.
+- A staff login with `production.view`, `purchase_orders.view`, or `sales_orders.view` can GET `/api/ops/tracker`, `/api/ops/messages`, `/api/ops/weekly-summary`, `/api/ops/weekly-late-updates`, and `/api/admin/ops-dispatch`.
+- An automation service key with `orders:read` or `purchasing:read` can GET those same routes. It cannot POST `/api/ops/weekly-late-updates/run` or approve a draft.
 - POST approve, reject, and the supplier-confirmation run stay off the service-key list. For a staff login they also require `users.manage`. A purchasing or production login can read Planning Flags and cannot approve a packing slip or a Business Central change.
 - Approving a customer update still requires the existing send permission, and it still refuses a draft with no recipient. Supplier mail does not write to Business Central until that one change is approved.
 
