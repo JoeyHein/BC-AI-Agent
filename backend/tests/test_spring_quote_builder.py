@@ -321,7 +321,11 @@ def test_prices_and_stock_shortfall_stay_off_the_document():
         assert word not in blob
     assert documents[0]["lineType"] == "Comment"
     assert documents[0]["description"] == "Spring 1: .362 x 6 x 44 RH"
-    assert all(line["output"] is True for line in documents)
+    assert documents[0]["output"] is True
+    assert all(line["output"] is False for line in documents if line["lineType"] == "Item")
+    assert plan["springs"][0]["subtotal"] == round(sum(
+        line["extended_price"] for line in plan["springs"][0]["lines"] if line["role"] != "header"
+    ), 2)
     item_lines = [line for line in documents if line["lineType"] == "Item"]
     assert {line["lineObjectNumber"] for line in item_lines[:4]} >= {
         "SP11-36260-02", "SP12-00188-00", "SP12-00177-00", "PK14-00003-00",
@@ -351,8 +355,19 @@ def test_commit_creates_itemized_lines_on_a_fake_client(monkeypatch):
     assert fake.deleted == []
     assert "output" not in fake.added[0][1]
     assert fake.added[0][1]["lineType"] == "Comment"
-    assert len(fake.outputs) == len(fake.added)
+    comment_seqs = [
+        index * 10000
+        for index, (_, line) in enumerate(fake.added, start=1)
+        if line["lineType"] == "Comment"
+    ]
+    item_seqs = [
+        index * 10000
+        for index, (_, line) in enumerate(fake.added, start=1)
+        if line["lineType"] == "Item"
+    ]
+    assert [seq for _, seq, output in fake.outputs] == comment_seqs
     assert all(output is True for _, _, output in fake.outputs)
+    assert set(comment_seqs).isdisjoint(item_seqs)
     numbers = [line["lineObjectNumber"] for _, line in fake.added if line["lineType"] == "Item"]
     assert "SP11-36260-02" in numbers
     assert "SP12-00186-00" in numbers
@@ -404,6 +419,41 @@ def test_door_mode_defaults_cycles_and_refuses_one_and_three_quarter():
         assert wire["part_number"].startswith("SP11-")
         assert wire["quantity"] == spring["length"] * spring["qty"]
         assert set(_part_numbers({"springs": [spring]})).isdisjoint(SET_PARTS)
+
+
+def test_d_silver_subtotals_equal_the_sum_of_the_lines():
+    plan = build_spring_quote(D_SILVER)
+    rates = {
+        "SP11-36260-02": 8.42,
+        "SP11-36260-01": 8.10,
+        "SP12-00188-00": 19.69,
+        "SP12-00187-00": 19.69,
+        "SP12-00177-00": 17.23,
+        "SP12-00176-00": 17.23,
+        "PK14-00003-00": 0.40,
+    }
+    plan["customer"] = {"id": "11111111-1111-1111-1111-111111111111"}
+
+    def _price(_customer_id, part_number, _qty):
+        return _Resolved(int(round(rates[part_number] * 100)), "group")
+
+    attach_prices(plan, _price)
+    grand = 0.0
+    for spring in plan["springs"]:
+        expected = 0.0
+        for line in spring["lines"]:
+            if line["role"] == "header":
+                assert line["extended_price"] is None
+                continue
+            assert line["extended_price"] == round(line["unit_price"] * line["quantity"], 2)
+            expected = round(expected + line["extended_price"], 2)
+        assert spring["subtotal"] == expected
+        grand = round(grand + expected, 2)
+    assert plan["grand_total"] == grand
+    # 44" springs: wire 44 + cones 2 + PVC 44. 50" spring uses 50 and 50.
+    assert plan["springs"][0]["subtotal"] == round(8.42 * 44 + 19.69 + 17.23 + 0.40 * 44, 2)
+    assert plan["springs"][1]["subtotal"] == round(8.10 * 44 + 19.69 + 17.23 + 0.40 * 44, 2)
+    assert plan["springs"][2]["subtotal"] == round(8.42 * 50 + 19.69 + 17.23 + 0.40 * 50, 2)
 
 
 def test_service_key_scope_is_not_on_the_automation_preset():
