@@ -16,6 +16,7 @@ const SECTIONS = [
       { path: '/leads', label: 'Leads', icon: 'inbox' },
       { path: '/reviews', label: 'Reviews', icon: 'check' },
       { path: '/door-configurator', label: 'Configurator', icon: 'squares' },
+      { path: '/spring-builder', label: 'Spring Builder', icon: 'spring' },
     ],
   },
   {
@@ -66,6 +67,7 @@ function Icon({ name }) {
     inbox: 'M3 13l2-8h14l2 8M3 13h5l1 2h6l1-2h5v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6z',
     check: 'M9 11l3 3L22 4M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11',
     squares: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+    spring: 'M8 4c5 0 5 3 0 3s-5 3 0 3 5 3 0 3-5 3 0 3 5 3 0 3',
     calendar: 'M5 5h14a1 1 0 011 1v14H4V6a1 1 0 011-1zM4 10h16M8 3v4M16 3v4',
     rows: 'M4 6h16M4 12h16M4 18h16M8 6v.01M8 12v.01M8 18v.01',
     truck: 'M3 7h11v10H3zM14 11h4l3 3v3h-7M6.5 19a1.5 1.5 0 100-3 1.5 1.5 0 000 3zM17.5 19a1.5 1.5 0 100-3 1.5 1.5 0 000 3z',

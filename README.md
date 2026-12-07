@@ -216,6 +216,28 @@ bc-ai-agent/
 - `GET /api/metrics/time-saved` - Time saved calculations
 - `GET /api/metrics/error-rate` - Error rate tracking
 
+## Spring Builder
+
+`POST /api/spring-builder/quote` turns a measured spring (or a door weight
+and size) into BC lines for the wire, the winding cone, the stationary cone,
+and the 6" PVC filler tube. Staff open it from **Spring Builder**, next to
+the door configurator. The request body and the SP11 / SP12 / PVC numbering
+are in [docs/SPRING_BUILDER.md](docs/SPRING_BUILDER.md).
+
+```json
+{
+  "customer": "BC-CUSTOMER-GUID",
+  "shaft": "1-1/4",
+  "springs": [
+    {"wire": 0.362, "id": 6, "length": 44, "hand": "RH", "qty": 1}
+  ]
+}
+```
+
+Set `commit` to true to create the sales quote. Set `quote_number` to add
+lines to an existing quote. A service key needs the `quotes:spring_builder`
+scope, which is not on the automation preset.
+
 ## Testing
 
 Run backend tests:

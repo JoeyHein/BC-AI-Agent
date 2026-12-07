@@ -11,7 +11,7 @@ import logging
 from contextlib import asynccontextmanager
 
 # Import API routers
-from app.api import feedback, auth, email_connections, email_feedback, quotes, orders, analytics, door_configurator
+from app.api import feedback, auth, email_connections, email_feedback, quotes, orders, analytics, door_configurator, spring_builder
 from app.api import customer_auth, customer_portal, admin_customers, admin_quotes, inventory, production, production_tasks
 from app.api import chat, quote_review, projects, install_referrals
 from app.api import settings as settings_api
@@ -271,6 +271,8 @@ logger.info(f"Including analytics router: {analytics.router.prefix}")
 app.include_router(analytics.router)
 logger.info(f"Including door_configurator router: {door_configurator.router.prefix}")
 app.include_router(door_configurator.router)
+logger.info(f"Including spring_builder router: {spring_builder.router.prefix}")
+app.include_router(spring_builder.router)
 
 # Customer Portal routers
 logger.info(f"Including customer_auth router: {customer_auth.router.prefix}")
