@@ -44,10 +44,14 @@ that quote and does not clear it.
 
 Each spring is a comment, then one item line each for the wire (inches), the
 winding cone, the stationary cone, and — for a 6" spring — the PVC filler
-tube (inches). Every one of those lines has BC's Output flag set, so the
-header prints and each component keeps its own quantity and price. A checked
-comment with unchecked items under it is what rolls a door package into one
-total. This quote does not do that.
+tube (inches). The response includes `extended_price` on each component,
+`subtotal` on each spring (the sum of those lines), and `grand_total`.
+
+On the BC quote the spring comment gets the same Output check a door header
+gets. That prints one package price for the spring and hides the component
+prices. The part-numbered item lines stay on the quote under that header.
+The staff preview still shows every unit price, extended price, the spring
+subtotal, and the grand total.
 
 Nothing about cost, vendors, or margin is written on the quote.
 

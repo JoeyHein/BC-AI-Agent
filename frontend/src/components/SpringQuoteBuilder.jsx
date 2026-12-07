@@ -32,6 +32,26 @@ function money(value) {
   return `$${Number(value).toFixed(2)}`
 }
 
+function extendedPrice(line) {
+  if (line.extended_price != null) return Number(line.extended_price)
+  if (line.unit_price == null) return null
+  return Math.round(Number(line.unit_price) * Number(line.quantity) * 100) / 100
+}
+
+function springSubtotal(spring) {
+  if (spring.subtotal != null) return Number(spring.subtotal)
+  const amounts = (spring.lines || []).filter((line) => line.role !== 'header').map(extendedPrice)
+  if (!amounts.length || amounts.some((amount) => amount == null)) return null
+  return Math.round(amounts.reduce((sum, amount) => sum + amount, 0) * 100) / 100
+}
+
+function grandTotal(plan) {
+  if (plan.grand_total != null) return Number(plan.grand_total)
+  const amounts = (plan.springs || []).map(springSubtotal)
+  if (!amounts.length || amounts.some((amount) => amount == null)) return null
+  return Math.round(amounts.reduce((sum, amount) => sum + amount, 0) * 100) / 100
+}
+
 function errorText(err) {
   const detail = err?.response?.data?.detail
   if (typeof detail === 'string') return detail
@@ -522,6 +542,7 @@ export default function SpringQuoteBuilder() {
                     <th className="px-4 py-2">Description</th>
                     <th className="px-4 py-2 text-right">Qty</th>
                     <th className="px-4 py-2 text-right">Unit price</th>
+                    <th className="px-4 py-2 text-right">Extended</th>
                     <th className="px-4 py-2 text-right">On hand</th>
                   </tr>
                 </thead>
@@ -532,6 +553,7 @@ export default function SpringQuoteBuilder() {
                       <td className="px-4 py-2 text-gray-700">{line.description}</td>
                       <td className="px-4 py-2 text-right">{line.quantity} {line.uom || ''}</td>
                       <td className="px-4 py-2 text-right">{money(line.unit_price)}</td>
+                      <td className="px-4 py-2 text-right">{money(extendedPrice(line))}</td>
                       <td className="px-4 py-2 text-right">
                         {line.on_hand == null ? '—' : line.on_hand}
                         {line.short && (
@@ -540,10 +562,20 @@ export default function SpringQuoteBuilder() {
                       </td>
                     </tr>
                   ))}
+                  <tr className="border-t-2 border-gray-300 bg-gray-50">
+                    <td className="px-4 py-3 font-semibold text-gray-900" colSpan={4}>Subtotal</td>
+                    <td className="px-4 py-3 text-right font-semibold text-gray-900">{money(springSubtotal(spring))}</td>
+                    <td />
+                  </tr>
                 </tbody>
               </table>
             </div>
           ))}
+
+          <div className="bg-white shadow rounded-lg px-6 py-4 flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-gray-900">Grand total</h2>
+            <p className="text-lg font-semibold text-gray-900">{money(grandTotal(plan))}</p>
+          </div>
 
           {plan.warnings?.filter((item) => item.code === 'stock_short' || item.code === 'stock_unavailable').map((item) => (
             <p key={item.message} className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2">

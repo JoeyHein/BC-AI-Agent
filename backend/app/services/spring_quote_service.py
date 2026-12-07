@@ -898,7 +898,7 @@ def build_spring_quote(payload: dict, mapper=None) -> dict:
             warnings.append({"spring": spring["index"], "message": note})
 
     committable = bool(springs) and all(not spring["errors"] for spring in springs)
-    return {
+    plan = {
         "ok": committable,
         "committable": committable,
         "mode": mode,
@@ -912,6 +912,7 @@ def build_spring_quote(payload: dict, mapper=None) -> dict:
         "customer": None,
         "quote": None,
     }
+    return apply_subtotals(plan)
 
 
 def attach_customer(plan: dict, customer: Any) -> None:
@@ -982,6 +983,7 @@ def attach_prices(plan: dict, price_fn: Callable[[str, str, int], Any]) -> None:
             if source is None and isinstance(resolved, dict):
                 source = resolved.get("price_source")
             line["price_source"] = source
+    apply_subtotals(plan)
 
 
 def attach_stock(plan: dict, stock_fn: Callable[[list], dict]) -> None:
@@ -1040,8 +1042,61 @@ def _on_hand(raw: Any) -> Optional[float]:
     return None
 
 
+def _extended_price(line: dict) -> Optional[float]:
+    if line.get("role") == "header" or line.get("line_type") == "Comment":
+        return None
+    price = line.get("unit_price")
+    if price is None:
+        return None
+    try:
+        return round(float(price) * float(line.get("quantity") or 0), 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def apply_subtotals(plan: dict) -> dict:
+    """Staff totals. Each spring subtotal is the sum of its component lines.
+
+    A missing unit price leaves that spring's subtotal unset so a partial
+    sum is not presented as the package price.
+    """
+    grand_cents = 0
+    grand_ok = bool(plan.get("springs"))
+    for spring in plan.get("springs") or []:
+        cents = 0
+        complete = False
+        missing = False
+        for line in spring.get("lines") or []:
+            if line.get("role") == "header":
+                line["extended_price"] = None
+                continue
+            complete = True
+            extended = _extended_price(line)
+            line["extended_price"] = extended
+            if extended is None:
+                missing = True
+            else:
+                cents += int(round(extended * 100))
+        if complete and not missing:
+            spring["subtotal"] = round(cents / 100, 2)
+            grand_cents += cents
+        else:
+            spring["subtotal"] = None
+            grand_ok = False
+    plan["grand_total"] = round(grand_cents / 100, 2) if grand_ok else None
+    return plan
+
+
 def bc_document_lines(plan: dict) -> list[dict]:
-    """Lines safe to send to BC. No costs, vendors, or mapping notes."""
+    """Lines safe to send to BC. No costs, vendors, or mapping notes.
+
+    The spring header is marked the same way a door header is: Output on
+    that comment subtotals the item lines under it and hides their prices
+    on the printed quote. Component item lines stay on the document with
+    their part numbers, and they do not get Output.
+    """
+    from app.services.quote_line_layout import line_needs_output
+
     if not plan.get("committable"):
         raise SpringQuoteError("This spring quote has unmapped parts and was not sent to BC.")
     lines = []
@@ -1053,18 +1108,29 @@ def bc_document_lines(plan: dict) -> list[dict]:
                 if word in lowered:
                     raise SpringQuoteError("A quote line description contained an internal note.")
             if line["line_type"] == "Comment":
+                probe = {
+                    "lineType": "Comment",
+                    "description": description,
+                    "is_door_desc": True,
+                }
                 lines.append({
                     "lineType": "Comment",
                     "description": description,
-                    "output": True,
+                    "output": line_needs_output(probe, layout_v2=False),
                 })
             else:
+                probe = {
+                    "lineType": "Item",
+                    "part_number": line["part_number"],
+                    "description": description,
+                    "category": "spring",
+                }
                 lines.append({
                     "lineType": "Item",
                     "lineObjectNumber": line["part_number"],
                     "description": description,
                     "quantity": line["quantity"],
-                    "output": True,
+                    "output": line_needs_output(probe, layout_v2=False),
                 })
     return lines
 
@@ -1072,9 +1138,10 @@ def bc_document_lines(plan: dict) -> list[dict]:
 def commit_spring_quote(plan: dict, client, customer_ref: str, quote_ref: Optional[str] = None) -> dict:
     """Create a sales quote or append lines. ``client`` is a BC client or a fake.
 
-    Every comment and every item gets Output set, so the header prints and
-    each component keeps its own quantity and price. A checked comment with
-    unchecked items under it is how door packages roll up into one total.
+    Output is set only on the spring header, the same check the door builder
+    sets on a door description. BC then prints one package price for the
+    lines under that header and leaves the component prices off the customer
+    document. The part-numbered item lines are still on the quote.
     """
     document_lines = bc_document_lines(plan)
     created = False
@@ -1100,12 +1167,12 @@ def commit_spring_quote(plan: dict, client, customer_ref: str, quote_ref: Option
 
     added = 0
     for document in document_lines:
-        output = document.pop("output", True)
+        output = document.pop("output", False)
         posted = client.add_quote_line(quote_id, document)
         added += 1
         sequence = posted.get("sequence") if isinstance(posted, dict) else None
-        if sequence and quote_number and hasattr(client, "set_quote_line_output"):
-            client.set_quote_line_output(quote_number, sequence, output)
+        if output and sequence and quote_number and hasattr(client, "set_quote_line_output"):
+            client.set_quote_line_output(quote_number, sequence, True)
         elif output:
             plan.setdefault("warnings", []).append({
                 "code": "output_flag",
@@ -1116,6 +1183,7 @@ def commit_spring_quote(plan: dict, client, customer_ref: str, quote_ref: Option
             })
         _copy_posted_price(plan, added, posted)
 
+    apply_subtotals(plan)
     return {
         "bc_quote_id": quote_id,
         "bc_quote_number": quote_number,
