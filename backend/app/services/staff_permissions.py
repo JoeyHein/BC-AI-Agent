@@ -545,6 +545,8 @@ def permission_for(method: str, path: str):
         return ("any", "production.edit", "purchase_orders.edit")
     if path.startswith("/api/ops/tracker/pos/") and path.endswith("/snooze-ack"):
         return ("any", "production.edit", "purchase_orders.edit")
+    if path.startswith("/api/ops/tracker/pos/") and path.endswith("/freight-booked"):
+        return ("any", "production.edit", "purchase_orders.edit")
     if path.startswith("/api/ops/activity") or path.startswith("/api/ops/purchasing-work"):
         # Purchasing staff do not all have the production page. They can read
         # and write the shared to-do list and the activity log.

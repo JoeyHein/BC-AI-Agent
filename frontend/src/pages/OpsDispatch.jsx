@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { opsDispatchApi } from '../api/client'
+import { opsApi, opsDispatchApi } from '../api/client'
 
 function Pill({ children, tone }) {
   const tones = {
@@ -16,7 +16,10 @@ function Pill({ children, tone }) {
   )
 }
 
-export function OpsDispatchView({ data, notice, onApprove, onReject, onOpenPdf, busyId }) {
+export function OpsDispatchView({
+  data, notice, onApprove, onReject, onOpenPdf, busyId,
+  onApproveChange, onRejectChange, onBookFreight,
+}) {
   const late = data?.late || { late: [], late_count: 0, open_count: 0 }
   const flags = data?.flags || []
   const updates = data?.customer_updates || []
@@ -28,16 +31,14 @@ export function OpsDispatchView({ data, notice, onApprove, onReject, onOpenPdf, 
       <div>
         <h1 className="text-2xl font-semibold text-gray-900">Planning flags</h1>
         <p className="mt-1 text-sm text-gray-600">
-          Late sales orders, purchase orders waiting on a supplier date, customer updates
-          waiting for approval, and packing slips. Nothing on this page sends until you approve it.
+          Late sales orders, purchase orders waiting on a supplier date, Business Central
+          changes waiting for approval, and packing slips. Nothing here is sent or written until you approve it.
         </p>
         <div className="mt-3 flex flex-wrap gap-2 text-xs text-gray-600">
           <Pill tone={switches.supplier_confirm_intake ? 'green' : 'gray'}>
             Confirmation poll {switches.supplier_confirm_intake ? 'on' : 'off'}
           </Pill>
-          <Pill tone={switches.supplier_confirm_bc_write ? 'amber' : 'gray'}>
-            BC expected-date write {switches.supplier_confirm_bc_write ? 'on' : 'off'}
-          </Pill>
+          <Pill tone="gray">BC updates wait for approval</Pill>
           <Pill tone={switches.packing_slip_enabled ? 'green' : 'gray'}>
             Packing slip job {switches.packing_slip_enabled ? 'on' : 'off'}
           </Pill>
@@ -112,6 +113,28 @@ export function OpsDispatchView({ data, notice, onApprove, onReject, onOpenPdf, 
             </article>
           ))}
         </div>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-semibold text-gray-900">Business Central changes waiting for approval</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Expected receipt dates and Vendor Order No. values read from supplier email.
+          Nothing is written until you approve that one row.
+        </p>
+        <BcChangeTable
+          rows={data?.bc_changes || []}
+          busyId={busyId}
+          onApprove={onApproveChange}
+          onReject={onRejectChange}
+        />
+      </section>
+
+      <section>
+        <h2 className="text-lg font-semibold text-gray-900">Ready for pickup, freight not booked</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          These purchase orders have been ready for pickup for at least 2 business days and still have no freight booked.
+        </p>
+        <FreightTable rows={data?.freight_flags || []} busyId={busyId} onBooked={onBookFreight} />
       </section>
 
       <section>
@@ -311,6 +334,110 @@ function UnlinkedTable({ rows }) {
   )
 }
 
+function BcChangeTable({ rows, busyId, onApprove, onReject }) {
+  if (!rows.length) {
+    return <p className="mt-2 text-sm text-gray-500">No Business Central change is waiting.</p>
+  }
+  return (
+    <div className="mt-3 overflow-x-auto rounded-lg border border-gray-200 bg-white">
+      <table className="min-w-full text-sm">
+        <thead className="bg-gray-50 text-left text-gray-600">
+          <tr>
+            <th className="px-3 py-2">PO</th>
+            <th className="px-3 py-2">Field</th>
+            <th className="px-3 py-2">Current</th>
+            <th className="px-3 py-2">Proposed</th>
+            <th className="px-3 py-2">Email</th>
+            <th className="px-3 py-2"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.id} className="border-t border-gray-100">
+              <td className="px-3 py-2 font-medium">{row.po_number}</td>
+              <td className="px-3 py-2">
+                {row.field_label}
+                {row.status === 'failed' && <div className="text-xs text-red-700">{row.bc_error || 'The last write failed.'}</div>}
+              </td>
+              <td className="px-3 py-2">{row.current_value || '—'}</td>
+              <td className="px-3 py-2">{row.proposed_value}</td>
+              <td className="px-3 py-2">
+                {row.source_web_link
+                  ? <a className="text-blue-700 hover:underline" href={row.source_web_link} target="_blank" rel="noreferrer">Open</a>
+                  : '—'}
+              </td>
+              <td className="px-3 py-2 text-right space-x-2">
+                <button
+                  type="button"
+                  className="text-blue-700 hover:underline disabled:opacity-50"
+                  disabled={busyId === `bc-${row.id}`}
+                  onClick={() => onApprove(row)}
+                >
+                  Approve
+                </button>
+                <button
+                  type="button"
+                  className="text-gray-600 hover:underline disabled:opacity-50"
+                  disabled={busyId === `bc-${row.id}`}
+                  onClick={() => onReject(row)}
+                >
+                  Reject
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function FreightTable({ rows, busyId, onBooked }) {
+  if (!rows.length) {
+    return <p className="mt-2 text-sm text-gray-500">No ready-for-pickup purchase order is waiting on freight.</p>
+  }
+  return (
+    <div className="mt-3 overflow-x-auto rounded-lg border border-gray-200 bg-white">
+      <table className="min-w-full text-sm">
+        <thead className="bg-gray-50 text-left text-gray-600">
+          <tr>
+            <th className="px-3 py-2">PO</th>
+            <th className="px-3 py-2">Vendor</th>
+            <th className="px-3 py-2">Ready</th>
+            <th className="px-3 py-2">Why</th>
+            <th className="px-3 py-2"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.po_number} className="border-t border-gray-100">
+              <td className="px-3 py-2 font-medium">
+                {row.po_number}
+                {row.source_email_url && (
+                  <a className="mt-1 block text-xs text-blue-700 hover:underline" href={row.source_email_url} target="_blank" rel="noreferrer">Source email</a>
+                )}
+              </td>
+              <td className="px-3 py-2">{row.vendor}</td>
+              <td className="px-3 py-2">{row.ready_on}</td>
+              <td className="px-3 py-2">{row.reason}</td>
+              <td className="px-3 py-2 text-right">
+                <button
+                  type="button"
+                  className="text-blue-700 hover:underline disabled:opacity-50"
+                  disabled={busyId === `freight-${row.po_number}`}
+                  onClick={() => onBooked(row)}
+                >
+                  Freight booked
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 function FlagTable({ rows }) {
   if (!rows.length) {
     return <p className="mt-2 text-sm text-gray-500">No purchase order is past the confirmation window.</p>
@@ -386,6 +513,50 @@ export default function OpsDispatch() {
     }
   }
 
+  async function onApproveChange(row) {
+    const label = `${row.field_label} ${row.proposed_value} on ${row.po_number}`
+    if (!window.confirm(`Write ${label} in Business Central?`)) return
+    setBusyId(`bc-${row.id}`)
+    setNotice('')
+    try {
+      await opsDispatchApi.approveBcChange(row.id)
+      setNotice(`Wrote ${label}.`)
+      load()
+    } catch (err) {
+      setNotice(err?.response?.data?.detail || 'Business Central was not updated.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function onRejectChange(row) {
+    setBusyId(`bc-${row.id}`)
+    setNotice('')
+    try {
+      await opsDispatchApi.rejectBcChange(row.id)
+      setNotice(`Rejected ${row.field_label} for ${row.po_number}. Business Central was not changed.`)
+      load()
+    } catch (err) {
+      setNotice(err?.response?.data?.detail || 'Could not reject that change.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function onBookFreight(row) {
+    setBusyId(`freight-${row.po_number}`)
+    setNotice('')
+    try {
+      await opsApi.bookFreight(row.po_number)
+      setNotice(`Freight booked for ${row.po_number}.`)
+      load()
+    } catch (err) {
+      setNotice(err?.response?.data?.detail || 'Could not mark freight booked.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   async function onReject(slip) {
     setBusyId(slip.id)
     try {
@@ -413,6 +584,9 @@ export default function OpsDispatch() {
       onApprove={onApprove}
       onReject={onReject}
       onOpenPdf={onOpenPdf}
+      onApproveChange={onApproveChange}
+      onRejectChange={onRejectChange}
+      onBookFreight={onBookFreight}
     />
   )
 }

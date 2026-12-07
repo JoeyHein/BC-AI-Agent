@@ -28,9 +28,11 @@ from app.services.packing_slip_service import (
 )
 from app.services.staff_permissions import enforce_staff_permission
 from app.services.supplier_confirmation_service import (
+    approve_bc_change,
     dispatch_summary,
     ingest_messages,
     process_inbox,
+    reject_bc_change,
 )
 
 router = APIRouter(prefix="/api/admin/ops-dispatch", tags=["ops-dispatch"])
@@ -92,7 +94,7 @@ async def run_confirmations(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_admin),
 ):
-    """Poll supplier mail. write_bc defaults off and only patches expectedReceiptDate."""
+    """Poll supplier mail. Changes wait for approval. write_bc does not patch Business Central."""
     try:
         result = process_inbox(db, write_bc=write_bc)
     except Exception as exc:
@@ -109,6 +111,48 @@ async def ingest(
 ):
     """Apply confirmations that were already fetched. Does not send mail."""
     return ingest_messages(db, body.messages, write_bc=body.write_bc)
+
+
+@router.post("/bc-changes/{change_id}/approve")
+async def approve_supplier_bc_change(
+    change_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_admin),
+):
+    """Write one queued expected receipt date or Vendor Order No. to Business Central."""
+    try:
+        payload = approve_bc_change(db, change_id, user_id=getattr(user, "id", None))
+        db.commit()
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Supplier Business Central change failed")
+        db.commit()
+        raise HTTPException(status_code=502, detail=str(exc)[:500]) from exc
+    return payload
+
+
+@router.post("/bc-changes/{change_id}/reject")
+async def reject_supplier_bc_change(
+    change_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_admin),
+):
+    """Drop one queued change. Does not call Business Central."""
+    try:
+        payload = reject_bc_change(db, change_id, user_id=getattr(user, "id", None))
+        db.commit()
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return payload
 
 
 @router.post("/packing-slips/run")
