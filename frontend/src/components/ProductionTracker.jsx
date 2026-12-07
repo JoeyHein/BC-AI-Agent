@@ -4,12 +4,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { opsApi } from '../api/client'
 import { ActivityLog, SnoozeAck } from './Purchasing/ActivityLog'
 import UpwardorRecon from './Purchasing/UpwardorRecon'
+import WeeklyLateUpdates from './WeeklyLateUpdates'
 
 const TABS = [
   ['tracker', 'Orders'],
   ['pos', 'Purchase orders'],
   ['todo', 'To-do'],
   ['approvals', 'Approvals'],
+  ['late', 'Late updates'],
   ['upwardor', 'Upwardor'],
   ['week', 'This week'],
 ]
@@ -173,7 +175,7 @@ function ProductionTracker() {
       </div>
 
       {banner && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950">{banner}</p>}
-      {data?.mail && data.mail.available === false && (
+      {data?.mail && data.mail.available === false && data.mail.reason && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{data.mail.reason}</p>
       )}
 
@@ -216,6 +218,7 @@ function ProductionTracker() {
       {tab === 'pos' && data && <PoTable rows={data.purchase_orders || []} onSave={(id, body) => save.mutate({ kind: 'po', id, body })} onSnoozed={refreshAll} />}
       {tab === 'todo' && <TodoList query={actions} onChanged={refreshAll} />}
       {tab === 'approvals' && <ApprovalQueue query={messages} onChanged={refreshAll} />}
+      {tab === 'late' && <WeeklyLateUpdates />}
       {tab === 'upwardor' && <UpwardorRecon />}
       {tab === 'week' && <WeekPanel query={weekly} />}
     </div>
@@ -663,12 +666,19 @@ function ApprovalQueue({ query, onChanged }) {
         return (
           <article key={message.id} className="space-y-3 rounded-2xl bg-white p-4 ring-1 ring-gray-200">
             <div className="flex flex-wrap items-center gap-2">
-              <Pill tone={message.kind === 'customer_update' || message.kind === 'quote_send' || message.kind === 'missing_info_reply' ? 'blue' : 'amber'}>
+              <Pill tone={message.kind === 'customer_update' || message.kind === 'weekly_late_update' || message.kind === 'quote_send' || message.kind === 'missing_info_reply' ? 'blue' : 'amber'}>
                 {message.kind === 'customer_update' ? 'Customer update'
+                  : message.kind === 'weekly_late_update' ? 'Weekly late update'
                   : message.kind === 'quote_send' ? 'Quote to customer'
                   : message.kind === 'missing_info_reply' ? 'Missing info'
                   : 'Supplier reminder'}
               </Pill>
+              {message.kind === 'weekly_late_update' && message.context?.customer_name && (
+                <span className="text-sm font-medium text-gray-900">{message.context.customer_name}</span>
+              )}
+              {message.kind === 'weekly_late_update' && message.context?.missing_customer_email && (
+                <Pill tone="amber">No email in BC</Pill>
+              )}
               <span className="text-xs text-gray-500">{message.so_number} {message.po_number}</span>
               {message.context?.reason && <span className="text-xs text-gray-600">{message.context.reason}</span>}
             </div>
@@ -715,7 +725,7 @@ function ApprovalQueue({ query, onChanged }) {
                 Approve and send
               </button>
               <button type="button" onClick={() => reject.mutate(message.id)} className="min-h-10 rounded-lg px-4 text-sm font-medium text-gray-700 ring-1 ring-gray-300">
-                Reject
+                {message.kind === 'weekly_late_update' ? 'Skip' : 'Reject'}
               </button>
             </div>
           </article>

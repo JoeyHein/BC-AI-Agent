@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { opsDispatchApi } from '../api/client'
+import WeeklyLateUpdates from '../components/WeeklyLateUpdates'
 
 function Pill({ children, tone }) {
   const tones = {
@@ -87,6 +88,8 @@ export function OpsDispatchView({ data, notice, onApprove, onReject, onOpenPdf, 
         </p>
         <UnlinkedTable rows={data?.unlinked_orders || []} />
       </section>
+
+      <WeeklyLateUpdates />
 
       <section>
         <h2 className="text-lg font-semibold text-gray-900">Customer updates waiting for approval</h2>

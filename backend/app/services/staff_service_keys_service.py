@@ -116,6 +116,8 @@ _RULES: list[tuple[str, re.Pattern[str], str, Optional[str]]] = [
     ("GET", re.compile(r"^/api/ops/actions$"), PURCHASING_READ, None),
     ("GET", re.compile(r"^/api/ops/weekly-summary$"), ORDERS_READ, None),
     ("GET", re.compile(r"^/api/ops/weekly-summary$"), PURCHASING_READ, None),
+    ("GET", re.compile(r"^/api/ops/weekly-late-updates$"), ORDERS_READ, None),
+    ("GET", re.compile(r"^/api/ops/weekly-late-updates$"), PURCHASING_READ, None),
     ("GET", re.compile(r"^/api/admin/ops-dispatch$"), ORDERS_READ, None),
     ("GET", re.compile(r"^/api/admin/ops-dispatch$"), PURCHASING_READ, None),
     ("GET", re.compile(r"^/api/admin/purchasing/requirements$"), PURCHASING_READ, None),
