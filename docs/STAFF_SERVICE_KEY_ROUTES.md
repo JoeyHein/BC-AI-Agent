@@ -2,9 +2,9 @@
 
 A staff service key (`Authorization: Bearer osk_live_...` or `X-API-Key`) can call only the routes below. Anything else is refused with `This service key is not allowed to call this route.`
 
-A new key gets the automation scopes. `purchasing:release_po` and `purchasing:receive_po` are not among them: an admin has to put that name on a key before it can release or receive a purchase order. These reads use scopes the automation key already has (`quotes:read`, `orders:read`, `purchasing:read`, `inventory:read`), so an existing key can call them without being recreated.
+A new key gets the automation scopes. `purchasing:release_po`, `purchasing:receive_po`, and `quotes:spring_builder` are not among them: an admin has to put that name on a key before it can release or receive a purchase order, or create a spring quote. These reads use scopes the automation key already has (`quotes:read`, `orders:read`, `purchasing:read`, `inventory:read`), so an existing key can call them without being recreated.
 
-Writes that create, convert, post, ship, or email a Business Central document are not on this list, except the Draft purchase-order edits that were already allowed, and except release and receive when the key was given those extra scopes.
+Writes that create, convert, post, ship, or email a Business Central document are not on this list, except the Draft purchase-order edits that were already allowed, release and receive when the key was given those extra scopes, and Spring Builder when the key was given `quotes:spring_builder`.
 
 ## Business Central reads
 
@@ -114,6 +114,9 @@ The same inventory paths are also accepted without the `/api` prefix.
 | `quotes:read` | `GET /api/admin/quote-review/snapshots` |
 | `quotes:read` | `GET /api/admin/quote-review/reviews` |
 | `quotes:read` | `GET /api/admin/quote-review/reviews/1` |
+| `quotes:spring_builder` | `POST /api/spring-builder/quote` |
+
+`quotes:spring_builder` is not included when a key is created with the automation preset. `commit: true` creates a BC sales quote, or adds lines when `quote_number` is set. Omit `commit` to preview parts, the customer's price-group price, and stock. See [SPRING_BUILDER.md](SPRING_BUILDER.md).
 
 ## Vendor acknowledgements
 

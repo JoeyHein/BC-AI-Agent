@@ -466,6 +466,8 @@ def permission_for(method: str, path: str):
         return ("any", "quotes.view", "configurator.use")
     if path == "/api/door-config/generate-quote":
         return ("any", "quotes.edit", "configurator.use")
+    if path == "/api/spring-builder/quote":
+        return ("any", "quotes.edit", "configurator.use")
     if path.startswith("/api/door-config"):
         return None
 

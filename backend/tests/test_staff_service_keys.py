@@ -33,6 +33,7 @@ from app.services.staff_service_keys_service import (
     CONE_MIGRATION_APPLY_DENIED,
     RECEIVE_PO,
     RELEASE_PO,
+    SPRING_QUOTE,
     SERVICE_USER_EMAIL,
     create_key,
     evaluate,
@@ -363,6 +364,8 @@ class TestBcReadAllowlist:
                 scopes.add(RELEASE_PO)
             if path.rstrip("/").endswith("/receive"):
                 scopes.add(RECEIVE_PO)
+            if "/spring-builder/" in path:
+                scopes.add(SPRING_QUOTE)
             ok, reason = route_allowed(method, path, body, scopes)
             assert ok, (method, path, reason)
         for method, path in denied:

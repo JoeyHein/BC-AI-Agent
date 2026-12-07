@@ -942,6 +942,10 @@ export const externalKeysApi = {
   rotate: (id) => apiClient.post(`/api/external-keys/${id}/rotate`),
 };
 
+export const springBuilderApi = {
+  quote: (body) => apiClient.post('/api/spring-builder/quote', body),
+}
+
 export const freightEstimatorApi = {
   enabled: () => apiClient.get('/api/freight-estimator/enabled'),
   settings: () => apiClient.get('/api/freight-estimator/settings'),
