@@ -1389,6 +1389,16 @@ class SpringCalculatorService:
                 # not a candidate. Honour cycleLife even in existing-spring mode.
                 if not repl_mip_target:
                     continue
+                # The door's turns do not change with the spring. The
+                # replacement must carry the turns the measured spring was
+                # rated for (its 10k MIP) at the requested cycle life, or it
+                # is a 0-cycle spring that only looks cheaper.
+                if (
+                    current_mip_10k
+                    and repl_mip_target * replacement_spring_qty + 1e-6
+                    < current_mip_10k * current_spring_qty
+                ):
+                    continue
                 repl_max_turns = None
                 if ippt > 0:
                     repl_max_turns = round((repl_mip_target * replacement_spring_qty) / ippt, 1)

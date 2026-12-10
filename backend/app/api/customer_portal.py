@@ -4531,47 +4531,8 @@ def spring_builder_calculate(
     """Calculate spring specs and match to catalog SKUs."""
     from app.services.spring_builder_service import spring_builder_service
 
-    # Derive track_radius and high_lift_inches from lift_type
-    lift_type = body.lift_type
-    track_radius = body.track_radius
-    high_lift_inches = body.high_lift_inches
-    drum_model = body.drum_model
-
-    if lift_type == "standard_12":
-        track_radius = 12
-        high_lift_inches = 0
-    elif lift_type == "standard_15":
-        track_radius = 15
-        high_lift_inches = 0
-    elif lift_type == "high_lift":
-        track_radius = 15
-        # high_lift_inches comes from body
-    elif lift_type == "vertical":
-        track_radius = 15
-        high_lift_inches = 0
-    elif lift_type == "low_headroom":
-        track_radius = 12
-        high_lift_inches = 0
-
-    # Map assembly to spring_qty (body.spring_qty still overrides if not default)
-    spring_qty = body.spring_qty
-    if body.assembly == "single" and body.spring_qty == 2:
-        spring_qty = 1
-
-    result = spring_builder_service.calculate_and_match(
-        db=db,
-        door_weight=body.door_weight,
-        door_height=body.door_height,
-        door_width=body.door_width,
-        track_radius=track_radius,
-        spring_qty=spring_qty,
-        target_cycles=body.target_cycles,
-        coil_diameter=body.coil_diameter,
-        drum_model=drum_model,
-        high_lift_inches=high_lift_inches,
-        lift_type=lift_type,
-    )
-    return result
+    # Same entry point as /api/external/springs/calculate (tech app).
+    return spring_builder_service.calculate_request(db=db, **body.model_dump())
 
 
 @router.get("/spring-builder/drums")

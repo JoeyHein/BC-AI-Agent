@@ -125,7 +125,7 @@ class SpringBuilderService:
             "note": "Component widths are estimates — verify against Canimex specs" if not fits else None,
         }
 
-    def calculate_and_match(
+    def calculate_request(
         self,
         db: Session,
         door_weight: float,
@@ -138,15 +138,63 @@ class SpringBuilderService:
         drum_model: str = None,
         high_lift_inches: int = 0,
         lift_type: str = "standard_15",
+        assembly: str = "standard",
     ) -> dict:
-        """
-        Calculate spring specs and match to catalog SKUs.
+        """A Spring Builder request as the portal sends it. The portal
+        route, the Service.AI external route and the tech measure adapter
+        all come through here, so one door gets one answer."""
+        # Derive track_radius and high_lift_inches from lift_type
+        if lift_type == "standard_12":
+            track_radius = 12
+            high_lift_inches = 0
+        elif lift_type == "standard_15":
+            track_radius = 15
+            high_lift_inches = 0
+        elif lift_type == "high_lift":
+            track_radius = 15
+            # high_lift_inches comes from the request
+        elif lift_type == "vertical":
+            track_radius = 15
+            high_lift_inches = 0
+        elif lift_type == "low_headroom":
+            track_radius = 12
+            high_lift_inches = 0
 
-        Returns calculation results with:
-        - spring specs (wire, coil, length, etc.)
-        - matched SKU from parts table (or None)
-        - cone set part numbers
-        - special_order flag if no match found
+        # Map assembly to spring_qty (spring_qty still overrides if not default)
+        if assembly == "single" and spring_qty == 2:
+            spring_qty = 1
+
+        return self.calculate_and_match(
+            db=db,
+            door_weight=door_weight,
+            door_height=door_height,
+            door_width=door_width,
+            track_radius=track_radius,
+            spring_qty=spring_qty,
+            target_cycles=target_cycles,
+            coil_diameter=coil_diameter,
+            drum_model=drum_model,
+            high_lift_inches=high_lift_inches,
+            lift_type=lift_type,
+        )
+
+    def select_springs(
+        self,
+        door_weight: float,
+        door_height: int,
+        door_width: float = None,
+        track_radius: int = 15,
+        spring_qty: int = 2,
+        target_cycles: int = 10000,
+        drum_model: str = None,
+        high_lift_inches: int = 0,
+        lift_type: str = "standard_15",
+    ):
+        """The one spring pick shared by the portal Spring Builder, the
+        Service.AI external endpoint and the tech measure adapter.
+
+        Returns ``(selection, drums)``. ``selection`` is the
+        door_calculator ``SpringSelection`` (None when nothing fits).
         """
         # Same Nov 16 ranking as a portal quote: closest cycle life, least
         # steel, more springs before a heavier wire, .393 last. The coil
@@ -174,6 +222,43 @@ class SpringBuilderService:
             high_lift_inches=high_lift_inches,
             low_headroom=(lift_type == "low_headroom"),
         )
+        return selection, drums
+
+    def calculate_and_match(
+        self,
+        db: Session,
+        door_weight: float,
+        door_height: int,
+        door_width: float = None,
+        track_radius: int = 15,
+        spring_qty: int = 2,
+        target_cycles: int = 10000,
+        coil_diameter: float = 2.0,
+        drum_model: str = None,
+        high_lift_inches: int = 0,
+        lift_type: str = "standard_15",
+    ) -> dict:
+        """
+        Calculate spring specs and match to catalog SKUs.
+
+        Returns calculation results with:
+        - spring specs (wire, coil, length, etc.)
+        - matched SKU from parts table (or None)
+        - cone set part numbers
+        - special_order flag if no match found
+        - duplex nests (outer + inner) and tandem-shaft warnings
+        """
+        selection, drums = self.select_springs(
+            door_weight=door_weight,
+            door_height=door_height,
+            door_width=door_width,
+            track_radius=track_radius,
+            spring_qty=spring_qty,
+            target_cycles=target_cycles,
+            drum_model=drum_model,
+            high_lift_inches=high_lift_inches,
+            lift_type=lift_type,
+        )
         result = None
         if selection is not None:
             result = calculator.calculate_spring(
@@ -197,7 +282,14 @@ class SpringBuilderService:
                 "matched_sku": None,
                 "cone_sets": None,
                 "special_order_needed": False,
+                "warnings": [
+                    "No standard spring available for this configuration. "
+                    "Contact office for custom spring quote."
+                ],
             }
+
+        is_duplex = bool(getattr(selection, "is_duplex", False))
+        is_tandem = bool(getattr(selection, "is_tandem", False))
 
         # Build SKU pattern using the mapper
         lh_part = mapper.get_spring_part_number(
@@ -213,8 +305,9 @@ class SpringBuilderService:
 
         from app.services.part_number_service import _light_wire_kept
         missing_bc_items = []
-        if _light_wire_kept(result.wire_diameter, result.coil_diameter):
-            # .192 / .207 must not step up to .218. Flag the missing parts.
+        if is_duplex or _light_wire_kept(result.wire_diameter, result.coil_diameter):
+            # .192 / .207 must not step up to .218, and a duplex outer wire
+            # is matched to its inner, so neither steps up. Flag missing parts.
             if not lh_match:
                 missing_bc_items.append(lh_part.part_number)
             if not rh_match:
@@ -268,8 +361,117 @@ class SpringBuilderService:
             "cable_length": cable_length,
             "wire_lb": round((result.weight or 0) * result.spring_quantity, 2),
             "achieved_cycles": result.achieved_cycles or result.cycle_life,
+            "is_duplex": is_duplex,
+            "is_tandem": is_tandem,
         }
+
+        duplex = None
+        springs_extra = {}
+        if is_duplex:
+            # A duplex pick is sized by duplex_nest (outer + inner rates per
+            # nest). Re-sizing the outer as a lone spring at the total spring
+            # count overstated its length and the shaft width, so the spec
+            # comes from the selection itself.
+            nests = int(selection.duplex_pairs or max(1, selection.quantity // 2))
+            inner_wire = float(selection.inner_wire_diameter)
+            inner_coil = float(selection.inner_coil_diameter or 3.75)
+            inner_length = float(selection.inner_length)
+            outer_length = float(selection.length)
+            turns = float(selection.turns)
+            ippt = float(selection.ippt or result.ippt)
+            outer_lb = calculate_spring_weight(selection.wire_diameter, selection.coil_diameter, outer_length)
+            inner_lb = calculate_spring_weight(inner_wire, inner_coil, inner_length)
+            calc_data.update({
+                "wire_diameter": selection.wire_diameter,
+                "coil_diameter": selection.coil_diameter,
+                "length": outer_length,
+                "active_coils": None,
+                "ippt": round(ippt, 2),
+                "mip_per_spring": None,
+                "turns": turns,
+                "spring_quantity": selection.quantity,
+                "cycle_life": selection.cycles,
+                "achieved_cycles": selection.cycles,
+                "pitch": round(selection.wire_diameter, 4),
+                "weight": outer_lb,
+                "wire_lb": round((outer_lb + inner_lb) * nests, 2),
+                "nests": nests,
+                "mip_per_nest": round(ippt * turns / nests, 1) if nests else None,
+            })
+            duplex = {
+                "nests": nests,
+                "springs_total": nests * 2,
+                "outer": {
+                    "wire_diameter": selection.wire_diameter,
+                    "coil_diameter": selection.coil_diameter,
+                    "length": outer_length,
+                    "quantity": nests,
+                },
+                "inner": {
+                    "wire_diameter": inner_wire,
+                    "coil_diameter": inner_coil,
+                    "length": inner_length,
+                    "quantity": nests,
+                },
+                "hands": "Half the nests LH and half RH; each nest is an outer and an inner of the same hand.",
+            }
+            inner_lh = mapper.get_spring_part_number(inner_wire, inner_coil, "LH")
+            inner_rh = mapper.get_spring_part_number(inner_wire, inner_coil, "RH")
+            inner_lh_match = self._match_sku(db, inner_lh.part_number)
+            inner_rh_match = self._match_sku(db, inner_rh.part_number)
+            for part, match in ((inner_lh, inner_lh_match), (inner_rh, inner_rh_match)):
+                if not match:
+                    missing_bc_items.append(part.part_number)
+            springs_extra = {
+                "inner_lh": {
+                    "part_number": inner_lh.part_number,
+                    "description": inner_lh.description,
+                    "matched": inner_lh_match is not None,
+                    "catalog_id": inner_lh_match.id if inner_lh_match else None,
+                    "price": float(inner_lh_match.retail_price) if inner_lh_match and inner_lh_match.retail_price else None,
+                },
+                "inner_rh": {
+                    "part_number": inner_rh.part_number,
+                    "description": inner_rh.description,
+                    "matched": inner_rh_match is not None,
+                    "catalog_id": inner_rh_match.id if inner_rh_match else None,
+                    "price": float(inner_rh_match.retail_price) if inner_rh_match and inner_rh_match.retail_price else None,
+                },
+            }
+            duplex["inner_cone_sets"] = self._resolve_cone_sets(inner_coil)
+
+        warnings: List[str] = []
+        if is_tandem:
+            warnings.append(
+                "TANDEM SHAFT: no single-shaft spring layout fits this door. "
+                "Office to review before quoting."
+            )
+        if calc_data["wire_diameter"] and calc_data["wire_diameter"] > 0.625:
+            warnings.append(
+                f"Wire size ({calc_data['wire_diameter']}\") exceeds standard maximum (0.625\"). "
+                "Contact office for custom spring quote."
+            )
+        if special_order_needed:
+            warnings.append("Spring is not a stocked BC item; special order.")
+
         options = list(selection.alternatives or [])[:3] if selection else []
+
+        if not door_width:
+            shaft_fitment = None
+        elif is_duplex:
+            shaft_fitment = self._duplex_fitment(
+                door_width, calc_data["length"], calc_data["turns"],
+                calc_data["wire_diameter"], calc_data["nests"], is_tandem,
+            )
+        else:
+            shaft_fitment = self.check_shaft_fitment(
+                door_width=door_width,
+                spring_length=result.length,
+                spring_qty=result.spring_quantity,
+                coil_diameter=result.coil_diameter,
+                drum_model=result.drum_model,
+            )
+            shaft_fitment["tandem"] = is_tandem
 
         return {
             "success": True,
@@ -289,18 +491,37 @@ class SpringBuilderService:
                     "catalog_id": rh_match.id if rh_match else None,
                     "price": float(rh_match.retail_price) if rh_match and rh_match.retail_price else None,
                 },
+                **springs_extra,
             },
             "cone_sets": cone_sets,
+            "duplex": duplex,
+            "warnings": warnings,
             "special_order_needed": special_order_needed,
             "missing_bc_items": missing_bc_items,
             "options": options,
-            "shaft_fitment": self.check_shaft_fitment(
-                door_width=door_width,
-                spring_length=result.length,
-                spring_qty=result.spring_quantity,
-                coil_diameter=result.coil_diameter,
-                drum_model=result.drum_model,
-            ) if door_width else None,
+            "shaft_fitment": shaft_fitment,
+        }
+
+    @staticmethod
+    def _duplex_fitment(door_width, outer_length, turns, wire, nests, is_tandem) -> dict:
+        """Service Spring's torsion-width test for a duplex pack: wound
+        outer length x nests + 24" must not exceed the door width."""
+        wound = float(outer_length) + float(turns or 0) * float(wire or 0)
+        required = wound * nests + 24
+        fits = required <= door_width and not is_tandem
+        return {
+            "fits": fits,
+            "door_width": door_width,
+            "required_width": round(required, 2),
+            "margin": round(door_width - required, 2),
+            "rule": "SSC torsion width: (length + turns x wire) x nests + 24in <= door width",
+            "breakdown": {
+                "wound_length": round(wound, 2),
+                "nests": nests,
+                "allowance": 24,
+            },
+            "tandem": is_tandem,
+            "note": "Tandem shaft: office to review" if is_tandem else None,
         }
 
     def _match_sku(self, db: Session, part_number: str) -> Optional[Part]:
