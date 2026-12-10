@@ -38,6 +38,7 @@ from app.api import external_inventory
 from app.api import external_purchase_orders
 from app.api import external_door_config
 from app.api import bc_read, staff_service_keys
+from app.api import operator_sizing
 from app.api import kpi_dashboard
 from app.api import shop_tv
 from app.api import freight_estimator
@@ -335,6 +336,10 @@ app.include_router(chat.router)
 # Quote Review router (configurator feedback loop)
 logger.info(f"Including quote_review router: {quote_review.router.prefix}")
 app.include_router(quote_review.router)
+
+# Operator sizing charts (admin edits). Registered before the generic settings key.
+logger.info(f"Including operator_sizing router: {operator_sizing.router.prefix}")
+app.include_router(operator_sizing.router)
 
 # Settings router (Spring Inventory, etc.)
 logger.info(f"Including settings router: {settings_api.router.prefix}")
