@@ -48,11 +48,11 @@ class TestHeavyDoorShaft:
     def test_bulk_bar_fallback_bills_by_the_inch(self):
         """A door too wide even for the 24'6" stock shaft falls through to bulk
         bar, which must be billed by the inch (never quantity=1)."""
-        cfg = _config(30 * 12, weight=3000)   # 30' door -> 378" span > 294"
+        cfg = _config(29 * 12, weight=3000)   # 29' door -> 366" span > 294", under the 30' four-piece rule
         parts = self.svc._get_shaft_parts(cfg, spring_count=2)
         s = next(p for p in parts if p.category == "shaft")
         if s.part_number == "SH10-00002-00":
-            assert s.quantity >= 30 * 12, "bulk bar must bill by the inch"
+            assert s.quantity >= cfg.door_width + 18, "bulk bar must bill by the inch"
 
     def test_heavy_door_shaft_covers_required_span(self):
         from app.services import sku_geometry

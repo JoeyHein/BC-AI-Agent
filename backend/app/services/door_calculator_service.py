@@ -778,12 +778,9 @@ DEAD_COIL_FACTORS = {
     6.0: (1.22, 0.73),
 }
 
-# Thermalex Strutting Chart (commercial doors only)
-# 2D lookup: width breakpoints (rows) × height breakpoints (columns) → strut count
-# Strut TYPE determined by height column:
-#   Height ≤ 121" (10'-1") → 20 gauge hat struts
-#   Height 145"-217" (12'-1" to 18'-1") → 16 gauge hat struts
-#   Height ≥ 241" (20'-1") → Z struts
+# Copy of the Thermalex strut counts. The live lookup is
+# part_number_service.STRUT_CHART, which continues past 26'2" on the
+# 16ga sheet (26'3", 27', 28', 30'). This table is not read.
 THERMALEX_STRUT_WIDTH_BREAKS = [98, 110, 122, 134, 146, 158, 170, 182, 194, 206, 218, 230, 242, 254, 266, 278, 290, 302, 314]
 THERMALEX_STRUT_HEIGHT_BREAKS = [98, 121, 145, 169, 193, 217, 241, 265, 289, 313]
 THERMALEX_STRUT_TABLE = [
@@ -1448,7 +1445,8 @@ class DoorCalculatorService:
 
         Steel weight includes: panels + end caps + retainer + astragal + seals.
         Hardware weight: from BC hardware kit (HK02/HK03) weights.
-        Strut weight: 20ga/16ga struts (Z struts excluded from spring weight).
+        Strut weight: the Thermalex chart gauge. Widths past 26'2" are the
+        16ga sheet (not Z). Z body weight is not substituted for that sheet.
         Aluminum doors use separate frame + glazing weight model.
         """
         from app.services.part_number_service import (
@@ -2474,65 +2472,36 @@ class DoorCalculatorService:
             spring_count: Number of springs (drives minimum shaft count)
         """
 
-        # Shaft diameter and type based on weight and door type
-        if door_weight > 2000:
-            diameter = "1-1/4"
-            shaft_material = "1-1/4"
-        elif is_residential and door_weight <= 750 and spring_count < 4:
-            # A hollow tube shaft is for a single pair. Four or more springs
-            # (a heavy multi-spring set) go on solid keyed shaft.
-            diameter = "1"
-            shaft_material = "tube"
-        elif is_residential and spring_count >= 4:
-            diameter = "1"
-            shaft_material = "solid"
-        else:
-            diameter = "1"
-            shaft_material = "solid"
-
-        # Calculate shaft count N
-        # Spring-driven: 2 springs per shaft section
-        spring_driven = math.ceil(spring_count / 2)
-        # Width-driven: single SH11 max 186" covers doors up to 170"
-        width_minimum = 2 if width_inches > 170 else 1
-        N = max(spring_driven, width_minimum)
-
-        # Apply user overrides
-        if shaft_type == "single":
-            N = 1
-        elif shaft_type == "split" and N < 2:
-            N = 2
-
-        if N == 1:
-            # Single shaft: door_width + 18" total (6" non-op + 12" operator)
-            shaft_length = width_inches + 18
+        # A hollow tube is only the light residential single pair. Everything
+        # else is a keyed shaft, and the piece lengths are the stocked SKUs
+        # the BOM will actually sell (plan_keyed_shaft).
+        if is_residential and door_weight <= 750 and spring_count < 4 and door_weight <= 2000:
             return ShaftConfiguration(
-                diameter=diameter,
-                length=round(shaft_length, 1),
+                diameter="1",
+                length=round(width_inches + 18, 1),
                 pieces=1,
                 coupler_qty=0,
-                shaft_type=shaft_material,
+                shaft_type="tube",
             )
-        else:
-            # Multi-shaft: total = door_width + 18"
-            # N-1 standard shafts (shorter) + 1 operator shaft (longer)
-            total_length = width_inches + 18
-            base = total_length / N
-            # Standard shafts: round DOWN to nearest 6" increment
-            standard_length = math.floor(base / 6) * 6
-            # Operator shaft gets the remainder
-            operator_length = total_length - (standard_length * (N - 1))
-            # Round operator UP to nearest 6"
-            operator_length = math.ceil(operator_length / 6) * 6
 
-            return ShaftConfiguration(
-                diameter=diameter,
-                length=round(standard_length, 1),
-                pieces=N,
-                coupler_qty=N - 1,
-                shaft_type=shaft_material,
-                operator_length=round(operator_length, 1),
-            )
+        from app.services.part_number_service import plan_keyed_shaft
+        plan = plan_keyed_shaft(
+            width_inches,
+            door_weight,
+            spring_count,
+            is_residential=is_residential,
+            preference=shaft_type if shaft_type in ("single", "split") else "auto",
+        )
+        return ShaftConfiguration(
+            diameter=plan["diameter"],
+            length=round(plan["length"], 1),
+            pieces=plan["pieces"],
+            coupler_qty=plan["coupler_qty"],
+            shaft_type=plan["material"],
+            operator_length=(
+                round(plan["operator_length"], 1) if plan["pieces"] > 1 else None
+            ),
+        )
 
     def _calculate_struts(
         self,
@@ -2545,12 +2514,13 @@ class DoorCalculatorService:
         Calculate number of struts and strut type.
 
         Residential doors (KANATA, CRAFT): always 1 x 20ga strut.
-        Commercial doors: Thermalex Strutting Chart lookup (width × height).
-        Strut type determined by height:
-          ≤121" → 20ga, 145"-217" → 16ga, ≥241" → Z struts.
+        Commercial doors: Thermalex strutting chart (width × height).
+        Gauge follows the sheet: 20ga through 18' wide on the first sheet,
+        16ga after that, including the 26'3"–30'0" sheet. A door wider than
+        30'0" uses the 30'0" row.
 
         Returns:
-            (strut_count, strut_type) where strut_type is "20ga", "16ga", or "z"
+            (strut_count, strut_type) where strut_type is "20ga" or "16ga"
         """
         is_residential = door_model.upper() in ["KANATA", "CRAFT"]
 
@@ -2567,43 +2537,6 @@ class DoorCalculatorService:
         from app.services.part_number_service import part_number_service
         info = part_number_service._get_strut_requirements(width_inches, height_inches)
         return (info["count"], info["type"])
-
-    def _calculate_z_strut_combo(self, width_inches: int) -> List[int]:
-        """
-        Calculate the best combination of Z strut pieces to span the door width.
-        Z struts only come in 8' (96"), 10' (120"), and 12' (144") lengths.
-        Returns list of piece lengths in inches, e.g. [120, 120, 96] for a 28' door.
-        """
-        target = width_inches
-        best_combo = None
-        best_waste = float('inf')
-        best_count = float('inf')
-
-        max_pieces = target // 96 + 1
-
-        for n12 in range(max_pieces + 1):
-            if n12 * 144 > target + 144:
-                break
-            for n10 in range(max_pieces + 1 - n12):
-                covered = n12 * 144 + n10 * 120
-                if covered > target + 144:
-                    break
-                if covered >= target:
-                    combo = [144] * n12 + [120] * n10
-                    waste = covered - target
-                    count = n12 + n10
-                else:
-                    n8 = math.ceil((target - covered) / 96)
-                    combo = [144] * n12 + [120] * n10 + [96] * n8
-                    waste = (covered + n8 * 96) - target
-                    count = n12 + n10 + n8
-
-                if waste < best_waste or (waste == best_waste and count < best_count):
-                    best_combo = combo
-                    best_waste = waste
-                    best_count = count
-
-        return best_combo if best_combo else [144] * math.ceil(target / 144)
 
     def _calculate_hardware(
         self,
@@ -2639,13 +2572,17 @@ class DoorCalculatorService:
         tek_per_section = max(12, round(2.2 * dimensions.width_ft))
         hardware.bolts["Tek Screws"] = tek_per_section * sections
 
-        # Struts
+        # Struts. When no hat spans the opening the BOM joins 8' and 10'
+        # Z sticks. Show that same run here. Spring weight still uses the
+        # chart gauge (16ga on the wide sheet), not a Z body rate.
         if strut_count > 0:
-            if strut_type == "z":
-                z_combo = self._calculate_z_strut_combo(dimensions.width)
+            from app.services.part_number_service import hat_strut_is_short, z_strut_run
+            if strut_type == "z" or hat_strut_is_short(dimensions.width, strut_type):
+                z_combo = z_strut_run(dimensions.width)
                 hardware.z_strut_lengths = z_combo
                 combo_desc = "+".join(f"{l // 12}'" for l in z_combo)
-                hardware.struts[f"Z Strut ({combo_desc} per strut)"] = strut_count
+                label = "Z Strut" if strut_type == "z" else f"{strut_type} as Z sticks"
+                hardware.struts[f"{label} ({combo_desc} per strut)"] = strut_count
             else:
                 strut_label = "20ga Hat Strut" if strut_type == "20ga" else "16ga Hat Strut"
                 hardware.struts[strut_label] = strut_count

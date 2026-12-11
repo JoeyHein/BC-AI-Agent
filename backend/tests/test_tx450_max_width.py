@@ -193,8 +193,11 @@ class TestTx450BomAt36Feet2:
 
     def test_struts_span_the_opening(self, parts):
         info = PartNumberService._get_strut_requirements(WIDTH_36_2, HEIGHT_16)
-        assert info["type"] == "z"
-        assert info["count"] > 0
+        # 36'2" is past the published 30'0" row. That row is 16ga, 16 struts
+        # at 16' high. The run is still built from Z sticks because no hat
+        # spans the opening. Spring weight uses the 16ga rate.
+        assert info["type"] == "16ga"
+        assert info["count"] == 16
         struts = [
             p for p in _by_category(parts, "strut")
             if p["part_number"].startswith("FH17-98012")

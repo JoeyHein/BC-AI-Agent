@@ -650,9 +650,16 @@ STRUT_WEIGHT_PER_FT = {
 # Thermalex Strutting Chart — lookup table for strut requirements
 # Rows = door width brackets, Columns = door height brackets
 # Value = number of struts; type determined by height column group
-STRUT_WIDTH_BRACKETS = [98, 110, 122, 134, 146, 158, 170, 182, 194, 206, 218, 230, 242, 254, 266, 278, 290, 302, 314]
+STRUT_WIDTH_BRACKETS = [
+    98, 110, 122, 134, 146, 158, 170, 182, 194, 206, 218, 230, 242, 254, 266, 278, 290, 302, 314,
+    315, 324, 336, 360,  # 16ga schedule: 26'3", 27'0", 28'0", 30'0"
+]
+# First bracket that belongs to the Thermalex 16ga wide-door sheet (26'3").
+_STRUT_16GA_SCHEDULE_START = STRUT_WIDTH_BRACKETS.index(315)
 STRUT_HEIGHT_BRACKETS = [98, 121, 145, 169, 193, 217, 241, 265, 289, 313]
-# Height bracket index → strut type: 0-1=20ga, 2-5=16ga, 6-9=z
+# Historical height-column gauge from the first chart import. Not used
+# by the live lookup. Gauge now follows which Thermalex sheet the width
+# row belongs to: the 20ga sheet through 26'2", the 16ga sheet after that.
 STRUT_HEIGHT_TYPE = ["20ga", "20ga", "16ga", "16ga", "16ga", "16ga", "z", "z", "z", "z"]
 # Stocked Z-strut sticks. BC has 8' and 10' only. Old quotes mention a 12'
 # Z strut ("Z STRUTS 12 GA 12'") but the item master has no SKU for it.
@@ -695,6 +702,187 @@ def z_strut_run(width_inches: int) -> List[int]:
     return best or [max(lengths)]
 
 
+# 30'0" and wider: four shaft pieces minimum, on a 1-1/4" solid keyed shaft.
+WIDE_SHAFT_MIN_INCHES = 360
+
+
+def uses_one_and_quarter_shaft(
+    width_in: int,
+    door_weight: float,
+    is_residential: bool = False,
+) -> bool:
+    """1-1/4" solid keyed shaft.
+
+    Doors over 2,000 lb already use it. A commercial door 30' wide or
+    wider uses it even when the corrected weight is under 2,000 lb.
+    """
+    if door_weight is not None and door_weight > 2000:
+        return True
+    if not is_residential and int(width_in or 0) >= WIDE_SHAFT_MIN_INCHES:
+        return True
+    return False
+
+
+def minimum_shaft_pieces(width_in: int, spring_count: int) -> int:
+    """Shaft sections before a user single/split override.
+
+    Two springs share a section. Doors wider than 14'2" (170") need two
+    sections because the longest 1" stick is 15'6". Doors 30' and wider
+    need four sections (Joey, 2026-12).
+    """
+    springs = max(int(spring_count or 0), 0)
+    spring_driven = math.ceil(springs / 2) if springs else 1
+    if int(width_in or 0) >= WIDE_SHAFT_MIN_INCHES:
+        width_minimum = 4
+    elif int(width_in or 0) > 170:
+        width_minimum = 2
+    else:
+        width_minimum = 1
+    return max(spring_driven, width_minimum)
+
+
+def discrete_shafts(prefix: str):
+    """Stocked discrete shafts for ``prefix`` (SH10 or SH11).
+
+    Each row is ``(length_inches, part_number, description)``, shortest
+    first. Bulk bar (SH10-00002-00) is omitted: it has no length.
+    """
+    from app.services import sku_geometry
+    from app.services.bc_part_number_mapper import get_bc_mapper
+
+    mapper = get_bc_mapper()
+    rows = []
+    for pn, item in mapper.bc_items.items():
+        if not str(pn).startswith(prefix + "-"):
+            continue
+        geo = sku_geometry.parse(pn)
+        if geo is None:
+            continue
+        desc = item.get("displayName") or item.get("description") or pn
+        rows.append((geo.length_inches, pn, desc))
+    rows.sort(key=lambda row: (row[0], row[1]))
+    return rows
+
+
+def hat_strut_is_short(door_width_in: int, strut_type: str) -> bool:
+    """True when no stocked hat strut of this gauge spans the opening."""
+    if strut_type not in ("16ga", "20ga"):
+        return False
+    from app.services.bc_part_number_mapper import get_bc_mapper
+
+    gauge = 16 if strut_type == "16ga" else 20
+    strut = get_bc_mapper().get_strut(int(door_width_in or 0) // 12, gauge)
+    return bool(strut.notes)
+
+
+def plan_keyed_shaft(
+    width_in: int,
+    door_weight: float,
+    spring_count: int,
+    is_residential: bool = False,
+    preference: str = "auto",
+) -> dict:
+    """Piece count and stocked lengths for a keyed torsion shaft.
+
+    Preview and the BOM both use this so a 30' door does not show three
+    theoretical 1" pieces in the calculator and two different SH11 sticks
+    on the quote.
+
+    A heavy door under 30' stays one stick when a stocked 1-1/4" bar
+    covers the span (the 24'6" SH10-00002-01). A 30' door is four pieces.
+    When every stocked 1-1/4" stick is longer than the ideal piece, the
+    plan uses the shortest stocked stick and sets ``cut_down`` so the
+    quote can say the stick is cut. It does not invent a shorter SKU.
+    """
+    one_quarter = uses_one_and_quarter_shaft(width_in, door_weight, is_residential)
+    family = "SH10" if one_quarter else "SH11"
+    span = int(width_in or 0) + 18
+    preference = preference or "auto"
+    pieces = minimum_shaft_pieces(width_in, spring_count)
+    if preference == "single":
+        pieces = 1
+    elif preference == "split" and pieces < 2:
+        pieces = 2
+    # Under 30', a 1-1/4" door is one bar cut from 24'6" stock unless the
+    # user asked for a split. That is the existing heavy-door quote.
+    if one_quarter and int(width_in or 0) < WIDE_SHAFT_MIN_INCHES and preference != "split":
+        pieces = 1
+
+    stocked = discrete_shafts(family)
+    lengths = [row[0] for row in stocked]
+    if not lengths:
+        # Catalog not loaded. SH11 ladder the rest of the service assumes.
+        if family == "SH11":
+            lengths = [ff * 12 + 6 for ff in (7, 8, 9, 10, 11, 12, 13, 14, 15)]
+            stocked = [(length, "", "") for length in lengths]
+        else:
+            lengths = [24 * 12 + 6]
+            stocked = [(lengths[0], "SH10-00002-01", 'SOLID 1-1/4" KEYED SHAFT, 24\' 06"')]
+
+    max_stocked = lengths[-1]
+    if preference != "single" and max_stocked and pieces * max_stocked < span:
+        pieces = max(pieces, math.ceil(span / max_stocked))
+
+    by_length = {}
+    for length, pn, desc in stocked:
+        by_length.setdefault(length, (pn, desc))
+
+    cut_down = False
+    bulk = False
+    if pieces == 1:
+        chosen = None
+        for length in lengths:
+            if length >= span:
+                chosen = length
+                break
+        if chosen is None:
+            bulk = family == "SH10"
+            chosen = max_stocked
+            cut_down = not bulk
+        std = op = chosen
+    else:
+        base = span / pieces
+        std = None
+        for length in lengths:
+            if length <= base:
+                std = length
+        if std is None:
+            std = lengths[0]
+            op = lengths[0]
+            cut_down = True
+        else:
+            remainder = span - std * (pieces - 1)
+            op = lengths[-1]
+            for length in lengths:
+                if length >= remainder:
+                    op = length
+                    break
+
+    ideal_std = math.floor((span / max(pieces, 1)) / 6) * 6
+    ideal_op = span - ideal_std * (max(pieces, 1) - 1)
+    ideal_op = math.ceil(ideal_op / 6) * 6
+
+    return {
+        "diameter": "1-1/4" if one_quarter else "1",
+        "material": "1-1/4" if one_quarter else "solid",
+        "family": family,
+        "bore": 1.25 if one_quarter else 1.0,
+        "pieces": pieces,
+        "length": std,
+        "operator_length": op,
+        "coupler_qty": max(pieces - 1, 0),
+        "span": span,
+        "cut_down": cut_down,
+        "bulk": bulk,
+        "standard_pn": by_length.get(std, ("", ""))[0],
+        "standard_desc": by_length.get(std, ("", ""))[1],
+        "operator_pn": by_length.get(op, ("", ""))[0],
+        "operator_desc": by_length.get(op, ("", ""))[1],
+        "ideal_standard": ideal_std,
+        "ideal_operator": ideal_op,
+    }
+
+
 # Chart data: STRUT_CHART[width_idx][height_idx] = count
 STRUT_CHART = [
     #  8'2  10'1  12'1  14'1  16'1  18'1  20'1  22'1  24'1  26'1   (heights)
@@ -716,7 +904,14 @@ STRUT_CHART = [
     [  4,    5,    6,    7,    8,    9,   10,   12,   13,   14],  # 23'2
     [  4,    5,    6,    7,    8,    9,   10,   12,   13,   14],  # 24'2
     [  5,    6,    7,    8,    9,   10,   11,   12,   13,   14],  # 25'2
-    [  5,    6,    7,    8,    9,   10,   11,   12,   13,   14],  # 26'2+
+    [  5,    6,    7,    8,    9,   10,   11,   12,   13,   14],  # 26'2
+    # Thermalex "16 Ga" schedule, Data Tables rows 53-56. These are the
+    # widths past 26'2". The old chart stopped at 26'2" and reused that
+    # row, then a width rule relabeled the result as Z-struts.
+    [  5,    6,    7,    8,    9,   10,   11,   12,   13,   14],  # 26'3"
+    [  5,    6,    7,    8,    9,   10,   11,   12,   13,   14],  # 27'0"
+    [  5,    6,    7,    8,    9,   10,   11,   12,   13,   14],  # 28'0"
+    [  8,   10,   12,   14,   16,   18,   20,   22,   24,   26],  # 30'0" and wider
 ]
 
 # Hardware kit weights (lbs) — loaded from BC Items with Weights spreadsheet
@@ -1919,8 +2114,9 @@ class PartNumberService:
 
         # 6. Strut weight. Residential Kanata/Craft follow the Upwardor
         # chart (see residential_balance_struts), not the commercial
-        # strutting table. Commercial doors keep that table, including
-        # Z struts on the very heavy wide doors.
+        # strutting table. Commercial doors use that table. Widths past
+        # 26'2" are the 16ga sheet, weighed at the 16ga rate. Z-strut
+        # body weight is not substituted in for those doors.
         if series in ("KANATA", "CRAFT"):
             strut_info = self.residential_balance_struts(series, config.door_width)
         else:
@@ -2279,11 +2475,17 @@ class PartNumberService:
             w_idx = 0
 
         count = STRUT_CHART[w_idx][h_idx]
-        strut_type = STRUT_HEIGHT_TYPE[h_idx]
 
-        # Strut type determined entirely by width
-        if door_width_in >= 336:      # ≥28' wide → Z struts
-            strut_type = "z"
+        # Gauge follows the Thermalex sheet the row came from.
+        # Widths through 26'2" are the 20ga sheet, then stepped to 16ga
+        # once the door is wider than 18' (Joey, 2026-03-11). Widths past
+        # 26'2" are the separate 16ga sheet (26'3" through 30'0"). That
+        # sheet is not a Z-strut schedule. Z was previously forced at
+        # 28' and weighed at 2.446 lb/ft, which is the Thermalex connector
+        # weight (lbs each: 2.266 + 10 fasteners), not a 12ga Z body rate.
+        # A 30'2" x 16' door is 16 struts of 16ga, not 9 Z-struts.
+        if w_idx >= _STRUT_16GA_SCHEDULE_START:
+            strut_type = "16ga"
         elif door_width_in > 216:     # >18' wide → 16ga
             strut_type = "16ga"
         else:                         # ≤18' wide → 20ga
@@ -2968,14 +3170,18 @@ class PartNumberService:
             # Doors over 2000 lbs take a 1-1/4" shaft; the cones have to match.
             self._append_winder_lines(
                 parts, mapper, inner_coil,
-                1.25 if door_weight > 2000 else 1.0,
+                1.25 if uses_one_and_quarter_shaft(
+                    config.door_width, door_weight, config.door_type == "residential",
+                ) else 1.0,
                 lh_count, rh_count, door_weight,
             )
 
         # Outer cones — one line per hand, qty = springs of that hand.
         # A normal 2-spring door is 1 LH + 1 RH. A single-spring door is
         # LH only. Match the shaft: >2000 lbs is 1-1/4" keyed bar.
-        shaft_bore = 1.25 if door_weight > 2000 else 1.0
+        shaft_bore = 1.25 if uses_one_and_quarter_shaft(
+            config.door_width, door_weight, config.door_type == "residential",
+        ) else 1.0
         self._append_winder_lines(
             parts, mapper, coil_id, shaft_bore, lh_count, rh_count, door_weight,
         )
@@ -3073,9 +3279,9 @@ class PartNumberService:
             parts.append(PartSelection(
                 part_number="",
                 description=(
-                    f"** SHAFT WARNING: Door is {door_weight:.0f} lbs so the shaft is "
-                    f"1-1/4\", but no 1-1/4\" winder set is stocked for a {coil_id}\" coil. "
-                    f"Using {sample}. Office to confirm the cones. **"
+                    f"** SHAFT WARNING: This door takes a 1-1/4\" shaft, but no 1-1/4\" "
+                    f"winder set is stocked for a {coil_id}\" coil. Using {sample}. "
+                    f"Office to confirm the cones. **"
                 ),
                 quantity=0,
                 category="sizing_warning",
@@ -3088,12 +3294,15 @@ class PartNumberService:
         Shaft type selection:
         - Residential + weight <= 750 lbs  → 1\" tube shaft (SH12)
         - Residential + weight >  750 lbs  → 1\" solid keyed shaft (SH11)
-        - Commercial (any weight <= 2000)   → 1\" solid keyed shaft (SH11)
-        - Any door   + weight >  2000 lbs  → 1-1/4\" keyed shaft (SH10-00002-00)
+        - Commercial under 30' and <= 2000 lb → 1\" solid keyed shaft (SH11)
+        - Over 2000 lb, or commercial 30' and wider → 1-1/4\" keyed shaft (SH10)
+          30' and wider is four pieces minimum. Shorter than 30' and over
+          2000 lb is one stocked bar (24'6\" SH10-00002-01) or bulk bar by
+          the inch when nothing stocked covers the span.
 
         Asymmetric overhang: 6\" non-operator + 12\" operator = door_width + 18\".
-        Shaft count N = max(ceil(spring_count / 2), width_minimum_shafts).
-        For N >= 2: N-1 standard shafts (round DOWN) + 1 operator shaft (round UP) + N-1 couplers.
+        Piece count and stocked lengths come from plan_keyed_shaft so the
+        preview and this BOM stay on the same sticks.
         """
         mapper = get_bc_mapper()
 
@@ -3118,54 +3327,14 @@ class PartNumberService:
         actual_in = config.door_width % 12
         width_display = f"{actual_ft}'{actual_in}\"" if actual_in else f"{actual_ft}'"
 
-        if door_weight > 2000:
-            # Very heavy door — 1-1/4" keyed shaft regardless of type.
-            #
-            # This used to return SH10-00002-00 with quantity=1. That SKU is
-            # BULK BAR STOCK with a base UoM of IN, so quantity=1 billed ONE
-            # INCH of shaft (~$0.34) on a door that needs 20-odd feet of it.
-            #
-            # 1-1/4" shafts are bought as 24'6" stock (SH10-00002-01) and cut
-            # down, so that discrete stock length is the normal pick — sized
-            # like every other shaft: door_width + 18" of span. Only a door too
-            # wide even for a 24'6" stick falls through to bulk bar, billed by
-            # the inch as its UoM demands rather than as a single piece.
-            needed_inches = config.door_width + 18
-            shaft = mapper.get_shaft_by_length(
-                needed_inches=needed_inches, shaft_type="1-1/4"
+        if uses_one_and_quarter_shaft(config.door_width, door_weight, is_residential):
+            # Over 2000 lb, or a commercial door 30' and wider. One stocked
+            # 24'6" bar when that covers a narrower heavy door. Four pieces
+            # on a 30' door. Bulk bar only when a single piece was requested
+            # and nothing stocked covers the span.
+            return self._parts_for_keyed_shaft(
+                config, door_weight, spring_count, is_tandem, is_residential, width_display,
             )
-            if shaft is None:
-                logger.warning(
-                    f"No stocked 1-1/4\" shaft covers {needed_inches}\" for "
-                    f"{width_display} door — billing bulk bar by the inch"
-                )
-                bulk = mapper.get_shaft(door_width_feet=0, shaft_type="1-1/4")
-                return [
-                    PartSelection(
-                        part_number=bulk.part_number,
-                        description=f"{bulk.description} ({needed_inches}\")",
-                        quantity=needed_inches,
-                        category="shaft",
-                    ),
-                    PartSelection(
-                        part_number="",
-                        description=(
-                            f"** SHAFT WARNING: No stocked 1-1/4\" shaft covers "
-                            f"{needed_inches}\" ({width_display} door + 18\" overhang). "
-                            f"Billing bulk bar {bulk.part_number} by the inch "
-                            f"(qty {needed_inches}). Office to confirm. **"
-                        ),
-                        quantity=0,
-                        category="sizing_warning",
-                        notes="shaft_bulk_bar",
-                    ),
-                ]
-            return [PartSelection(
-                part_number=shaft.part_number,
-                description=shaft.description,
-                quantity=1,
-                category="shaft"
-            )]
 
         if is_residential:
             door_width_feet = config.door_width // 12
@@ -3199,173 +3368,140 @@ class PartNumberService:
                     category="shaft"
                 )]
 
-        # Heavy residential OR any commercial — 1" solid keyed shaft (SH11)
-        # Calculate shaft count N
-        spring_driven = math.ceil(spring_count / 2)
-        width_minimum = 2 if config.door_width > 170 else 1
-        N = max(spring_driven, width_minimum)
+        # Heavy residential (four or more springs) or any commercial door
+        # that did not take the 1-1/4" path above. Same planner as the preview.
+        return self._parts_for_keyed_shaft(
+            config, door_weight, spring_count, is_tandem, is_residential, width_display,
+        )
 
-        # Apply user overrides
-        if config.shaft_preference == 'single':
-            N = 1
-        elif config.shaft_preference == 'split' and N < 2:
-            N = 2
+    def _parts_for_keyed_shaft(
+        self, config, door_weight, spring_count, is_tandem, is_residential, width_display,
+    ) -> List[PartSelection]:
+        """BOM lines for plan_keyed_shaft. Coupler bore matches the shaft."""
+        plan = plan_keyed_shaft(
+            config.door_width,
+            door_weight,
+            spring_count,
+            is_residential,
+            preference=getattr(config, "shaft_preference", None) or "auto",
+        )
+        mapper = get_bc_mapper()
+        multiplier = 2 if is_tandem else 1
+        parts: List[PartSelection] = []
 
-        # Available SH11 sizes from the BC catalog, with lengths read off each
-        # SKU by sku_geometry rather than recomputed as ff*12+6 here. The old
-        # inline arithmetic was correct only because this block filters to
-        # SH11; it would have gone 4" short per shaft the moment an SH12 (which
-        # ends 10", not 06") reached it.
-        from app.services import sku_geometry
-
-        sh11_lengths: List[Tuple[int, int]] = []
-        for pn in mapper.bc_items:
-            if not pn.startswith("SH11-"):
-                continue
-            geo = sku_geometry.parse(pn)
-            if geo is None:
-                continue
-            sh11_lengths.append((geo.length_inches // 12, geo.length_inches))
-        sh11_lengths.sort()
-        if not sh11_lengths:
-            sh11_lengths = [(ff, ff * 12 + 6) for ff in
-                            (7, 8, 9, 10, 11, 12, 13, 14, 15)]
-        available_sh11 = [ff for ff, _ in sh11_lengths]
-
-        # A 36'2" opening needs door_width+18" of shaft. The longest stocked
-        # 1" solid is 15'6", so one or two sticks come up short. Raise the
-        # count until the longest sticks can span it, unless the user forced
-        # a single shaft.
-        max_stocked = sh11_lengths[-1][1]
-        span_needed = config.door_width + 18
-        if max_stocked and config.shaft_preference != "single":
-            span_n = math.ceil(span_needed / max_stocked)
-            if span_n > N:
-                logger.warning(
-                    f"Raising shaft count from {N} to {span_n} so stocked "
-                    f"{max_stocked}\" shafts can span {width_display} "
-                    f"(need {span_needed}\")"
-                )
-                N = span_n
-
-        if N == 1:
-            # Single solid shaft: FF*12+6 >= door_width+18 → FF >= (door_width+12)/12
-            required_ff = math.ceil((config.door_width + 12) / 12)
-            shaft = mapper.get_shaft(door_width_feet=required_ff, shaft_type="solid")
-
-            physical_length = sku_geometry.sku_to_inches(shaft.part_number) or 0
-            needed = config.door_width + 18
-            parts = [PartSelection(
-                part_number=shaft.part_number,
-                description=shaft.description,
-                quantity=1,
-                category="shaft"
-            )]
-            if physical_length < needed:
-                logger.warning(
-                    f"No solid shaft long enough for {width_display} door "
-                    f"(need {needed}\", max available {physical_length}\"): "
-                    f"using {shaft.part_number}"
-                )
-                parts.append(PartSelection(
-                    part_number="",
-                    description=(
-                        f"** SHAFT WARNING: No solid shaft long enough for {width_display} "
-                        f"door (need {needed}\", longest stocked {physical_length}\"). "
-                        f"Using {shaft.part_number}. Office to confirm shaft layout. **"
-                    ),
-                    quantity=0,
-                    category="sizing_warning",
-                    notes="shaft_length_short",
-                ))
-            return parts
-        else:
-            # Multi-shaft: N-1 standard shafts + 1 operator shaft + N-1 couplers
-            total_needed = config.door_width + 18
-            base = total_needed / N
-
-            # Standard shaft: largest available SH11 <= base (round DOWN)
-            std_ff, std_length = sh11_lengths[0]  # fallback to smallest
-            for ff, length in sh11_lengths:
-                if length <= base:
-                    std_ff, std_length = ff, length
-                else:
-                    break
-
-            # Operator shaft: remainder rounded UP to nearest available SH11
-            op_remainder = total_needed - (std_length * (N - 1))
-            op_ff, op_length = sh11_lengths[-1]  # fallback to largest
-            for ff, length in sh11_lengths:
-                if length >= op_remainder:
-                    op_ff, op_length = ff, length
-                    break
-
-            shaft_std = mapper.get_shaft(door_width_feet=std_ff, shaft_type="solid")
-            shaft_op = mapper.get_shaft(door_width_feet=op_ff, shaft_type="solid")
-            coupler = mapper.get_shaft_coupler(bore_size=1.0)
-
-            total_actual = std_length * (N - 1) + op_length
-            if total_actual < total_needed:
-                logger.warning(
-                    f"Multi-shaft total {total_actual}\" short for {width_display} door "
-                    f"(need {total_needed}\"): {N-1}× {shaft_std.part_number} + {shaft_op.part_number}"
-                )
-
-            # Tandem assembly: a second shaft coupled to the primary to
-            # carry additional spring positions. Doubles every shaft &
-            # coupler in this section. The connector that ties the two
-            # shafts together is a custom OPENDC SKU still being created;
-            # for now a comment line surfaces the requirement to the
-            # office reviewing the quote.
-            shaft_multiplier = 2 if is_tandem else 1
-
-            parts = []
-            if is_tandem:
-                parts.append(PartSelection(
-                    part_number="",
-                    description=(
-                        "** TANDEM SHAFT ASSEMBLY: 2x shafts + 2x couplers below. "
-                        "Tandem connector SKU pending — office to add when assigned. **"
-                    ),
-                    quantity=0,
-                    category="shaft_comment",
-                    notes="tandem_shaft_required",
-                ))
-            # N-1 standard (non-operator) shafts
-            if N - 1 > 0:
-                parts.append(PartSelection(
-                    part_number=shaft_std.part_number,
-                    description=shaft_std.description,
-                    quantity=(N - 1) * shaft_multiplier,
-                    category="shaft"
-                ))
-            # 1 operator shaft per shaft assembly (1 single, 2 tandem)
+        if is_tandem:
             parts.append(PartSelection(
-                part_number=shaft_op.part_number,
-                description=shaft_op.description,
-                quantity=1 * shaft_multiplier,
-                category="shaft"
+                part_number="",
+                description=(
+                    "** TANDEM SHAFT ASSEMBLY: 2x shafts + 2x couplers below. "
+                    "Tandem connector SKU pending — office to add when assigned. **"
+                ),
+                quantity=0,
+                category="shaft_comment",
+                notes="tandem_shaft_required",
             ))
-            # N-1 couplers per assembly
+
+        if plan["bore"] > 1:
+            parts.append(PartSelection(
+                part_number="",
+                description=(
+                    "** 1-1/4\" SHAFT: drums and bearings ship inside the hardware kit "
+                    "and must be 1-1/4\" bore. Office to swap. This quote has no "
+                    "separate drum or bearing SKU. **"
+                ),
+                quantity=0,
+                category="shaft_comment",
+                notes="shaft_bore_125",
+            ))
+
+        if plan["bulk"]:
+            bulk = mapper.get_shaft(door_width_feet=0, shaft_type="1-1/4")
+            parts.append(PartSelection(
+                part_number=bulk.part_number,
+                description=f"{bulk.description} ({plan['span']}\")",
+                quantity=plan["span"] * multiplier,
+                category="shaft",
+            ))
+            parts.append(PartSelection(
+                part_number="",
+                description=(
+                    f"** SHAFT WARNING: No stocked 1-1/4\" shaft covers "
+                    f"{plan['span']}\" ({width_display} door + 18\" overhang). "
+                    f"Billing bulk bar {bulk.part_number} by the inch "
+                    f"(qty {plan['span']}). Office to confirm. **"
+                ),
+                quantity=0,
+                category="sizing_warning",
+                notes="shaft_bulk_bar",
+            ))
+            return parts
+
+        def _fmt(inches: int) -> str:
+            feet, rem = divmod(int(inches), 12)
+            return f"{feet}'{rem}\"" if rem else f"{feet}'"
+
+        std_qty = plan["pieces"] if plan["standard_pn"] == plan["operator_pn"] else plan["pieces"] - 1
+        if std_qty > 0 and plan["standard_pn"]:
+            parts.append(PartSelection(
+                part_number=plan["standard_pn"],
+                description=plan["standard_desc"],
+                quantity=std_qty * multiplier,
+                category="shaft",
+            ))
+        if (
+            plan["pieces"] > 1
+            and plan["operator_pn"]
+            and plan["operator_pn"] != plan["standard_pn"]
+        ):
+            parts.append(PartSelection(
+                part_number=plan["operator_pn"],
+                description=plan["operator_desc"],
+                quantity=1 * multiplier,
+                category="shaft",
+            ))
+        if plan["coupler_qty"]:
+            coupler = mapper.get_shaft_coupler(bore_size=plan["bore"])
             parts.append(PartSelection(
                 part_number=coupler.part_number,
                 description=coupler.description,
-                quantity=(N - 1) * shaft_multiplier,
-                category="shaft"
+                quantity=plan["coupler_qty"] * multiplier,
+                category="shaft",
             ))
-            if total_actual < total_needed:
-                parts.append(PartSelection(
-                    part_number="",
-                    description=(
-                        f"** SHAFT WARNING: Stocked 1\" shafts total {total_actual}\" "
-                        f"which is short of {total_needed}\" for a {width_display} door. "
-                        f"Office to confirm the shaft layout. **"
-                    ),
-                    quantity=0,
-                    category="sizing_warning",
-                    notes="shaft_length_short",
-                ))
-            return parts
+
+        if plan["pieces"] <= 1:
+            covered = plan["length"]
+        else:
+            covered = plan["length"] * (plan["pieces"] - 1) + plan["operator_length"]
+
+        if plan["cut_down"] and plan["pieces"] > 1:
+            same = plan["pieces"] - 1
+            parts.append(PartSelection(
+                part_number="",
+                description=(
+                    f"** SHAFT WARNING: {plan['pieces']} pieces on a {width_display} door. "
+                    f"Each piece is cut from stocked {plan['standard_pn']} "
+                    f"({_fmt(plan['length'])}). Ideal cuts are {same}× {_fmt(plan['ideal_standard'])} "
+                    f"+ 1× {_fmt(plan['ideal_operator'])}. No shorter {plan['diameter']}\" "
+                    f"keyed shaft SKU is in the catalog. Office to cut. **"
+                ),
+                quantity=0,
+                category="sizing_warning",
+                notes="shaft_cut_from_stock",
+            ))
+        elif covered < plan["span"]:
+            parts.append(PartSelection(
+                part_number="",
+                description=(
+                    f"** SHAFT WARNING: Stocked shafts total {covered}\" "
+                    f"which is short of {plan['span']}\" for a {width_display} door. "
+                    f"Office to confirm the shaft layout. **"
+                ),
+                quantity=0,
+                category="sizing_warning",
+                notes="shaft_length_short",
+            ))
+        return parts
+
 
     def _get_strut_parts(self, config: DoorConfiguration) -> List[PartSelection]:
         """Get strut part numbers using Thermalex strutting chart.
@@ -3411,11 +3547,12 @@ class PartNumberService:
         if strut_count == 0:
             return []
 
-        # Z struts (>=28' wide) are 8' and 10' sticks joined across the
-        # opening. A single hat-strut SKU does not exist at 36', and the
-        # old fallback (FH17-00003-00, a 16' 20ga hat) under-sized the door.
-        if strut_type == "z":
-            return self._get_z_strut_parts(config, strut_count)
+        # A hat strut that does not span the opening is built from the
+        # stocked 8' and 10' Z sticks. The chart gauge (16ga on the wide
+        # sheet) still drives the spring weight. Z is the stock we can
+        # join, not a heavier engineering section.
+        if strut_type == "z" or hat_strut_is_short(config.door_width, strut_type):
+            return self._get_z_strut_parts(config, strut_count, chart_type=strut_type)
 
         mapper = get_bc_mapper()
         door_width_feet = config.door_width // 12
@@ -3437,8 +3574,10 @@ class PartNumberService:
             ))
         return parts
 
-    def _get_z_strut_parts(self, config: DoorConfiguration, strut_count: int) -> List[PartSelection]:
-        """Build each Z-strut run from stocked 8' and 10' sticks."""
+    def _get_z_strut_parts(
+        self, config: DoorConfiguration, strut_count: int, chart_type: str = "z",
+    ) -> List[PartSelection]:
+        """Build each strut run from stocked 8' and 10' Z sticks."""
         run = z_strut_run(config.door_width)
         covered = sum(run)
         sku_for = {length: (pn, desc) for length, pn, desc in Z_STRUT_PIECES}
@@ -3470,12 +3609,19 @@ class PartNumberService:
         ft = config.door_width // 12
         rem = config.door_width % 12
         width_label = f"{ft}'{rem}\"" if rem else f"{ft}'"
+        gauge_note = ""
+        if chart_type and chart_type != "z":
+            gauge_note = (
+                f" Thermalex calls for {strut_count} × {chart_type} struts. "
+                f"Spring weight uses the {chart_type} rate, not a Z-strut body rate. "
+            )
         parts.append(PartSelection(
             part_number="",
             description=(
-                f"** STRUT WARNING: No single Z strut covers {config.door_width}\" "
+                f"** STRUT WARNING: No single strut covers {config.door_width}\" "
                 f"({width_label}). Each of {strut_count} runs is {combo} "
-                f"({covered}\" from stocked 8' and 10' sticks; BC has no 12' Z-strut SKU). "
+                f"({covered}\" from stocked 8' and 10' Z sticks; BC has no 12' Z-strut SKU). "
+                f"{gauge_note}"
                 f"Angled straps (FH17-00019-00) are not auto-counted — office to confirm. **"
             ),
             quantity=0,
@@ -5021,9 +5167,9 @@ class PartNumberService:
     def _torsion_shaft_bore(self, config: DoorConfiguration) -> str:
         """Torsion shaft bore key ('1' or '1-1/4') for bore-specific accessories.
 
-        Mirrors the single bore split in _get_shaft_parts: >2000 lb doors run a
-        1-1/4" keyed shaft, everything else is 1". Keeps the spreader bar /
-        tensioner bore matched to the shaft the door actually gets.
+        Mirrors _get_shaft_parts: over 2,000 lb, or a commercial door 30' and
+        wider, runs a 1-1/4" keyed shaft. Everything else is 1". Keeps the
+        spreader bar / tensioner bore matched to the shaft.
         """
         door_weight = config.door_weight
         if door_weight is None:
@@ -5031,7 +5177,9 @@ class PartNumberService:
                 door_weight = self._calculate_door_weight(config)
             except WeightRequiredError:
                 door_weight = 0
-        return "1-1/4" if door_weight > 2000 else "1"
+        return "1-1/4" if uses_one_and_quarter_shaft(
+            config.door_width, door_weight, config.door_type == "residential",
+        ) else "1"
 
     def _get_operator_parts(self, config: DoorConfiguration) -> List[PartSelection]:
         """Get operator and accessory part numbers using real BC part numbers from catalog."""
