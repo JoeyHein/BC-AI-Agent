@@ -1,6 +1,6 @@
 """Order board purchase-order match fields
 
-Revision ID: b7c8d9e0f1a2
+Revision ID: f8a9b0c1d2e3
 Revises: a4b5c6d7e8f9
 Create Date: 2026-12-15 19:40:00.000000
 
@@ -14,20 +14,21 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = "b7c8d9e0f1a2"
+revision: str = "f8a9b0c1d2e3"
 down_revision: Union[str, None] = "a4b5c6d7e8f9"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.alter_column(
-        "order_board_orders",
-        "work_description",
-        existing_type=sa.String(length=200),
-        type_=sa.Text(),
-        existing_nullable=True,
-    )
+    # Batch mode so the SQLite migration test can change the column type.
+    with op.batch_alter_table("order_board_orders") as batch:
+        batch.alter_column(
+            "work_description",
+            existing_type=sa.String(length=200),
+            type_=sa.Text(),
+            existing_nullable=True,
+        )
     op.add_column(
         "order_board_po_links",
         sa.Column("sent_on_locked", sa.Boolean(), nullable=False, server_default=sa.false()),
@@ -75,10 +76,10 @@ def downgrade() -> None:
     op.drop_column("order_board_po_links", "note")
     op.drop_column("order_board_po_links", "sent_search_at")
     op.drop_column("order_board_po_links", "sent_on_locked")
-    op.alter_column(
-        "order_board_orders",
-        "work_description",
-        existing_type=sa.Text(),
-        type_=sa.String(length=200),
-        existing_nullable=True,
-    )
+    with op.batch_alter_table("order_board_orders") as batch:
+        batch.alter_column(
+            "work_description",
+            existing_type=sa.Text(),
+            type_=sa.String(length=200),
+            existing_nullable=True,
+        )
