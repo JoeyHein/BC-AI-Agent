@@ -115,6 +115,10 @@ The same inventory paths are also accepted without the `/api` prefix.
 | `quotes:read` | `GET /api/admin/quote-review/reviews` |
 | `quotes:read` | `GET /api/admin/quote-review/reviews/1` |
 | `quotes:spring_builder` | `POST /api/spring-builder/quote` |
+| `order_board:edit` | `POST /api/order-board/import` |
+| `order_board:edit` | `PATCH /api/order-board/orders/SO-001241` |
+
+`quotes:spring_builder` and `order_board:edit` are not included when a key is created with the automation preset. `order_board:edit` can import board overrides and patch one sales-order row. It does not read the board and it does not write Business Central.
 
 `quotes:spring_builder` is not included when a key is created with the automation preset. `commit: true` creates a BC sales quote, or adds lines when `quote_number` is set. Omit `commit` to preview parts, the customer's price-group price, and stock. See [SPRING_BUILDER.md](SPRING_BUILDER.md).
 
