@@ -18,6 +18,7 @@ const NAV = {
   '/spring-builder': ['configurator.use', 'quotes.edit'],
   '/production': 'production.view',
   '/shop-tv': ['production.view', 'sales_orders.view'],
+  '/order-board': 'sales_orders.view',
   '/cut-work-orders': 'production.view',
   '/install-referrals': 'customers.view',
   '/purchasing': 'purchase_orders.view',

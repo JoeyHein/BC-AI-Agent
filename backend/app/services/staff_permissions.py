@@ -602,6 +602,14 @@ def permission_for(method: str, path: str):
         return None
     if path.startswith("/api/shop-tv"):
         return ("perm", "users.manage")
+    if path in ("/api/order-board", "/api/order-board/elevated") and method in _SAFE:
+        # The route accepts a staff login or an order-board kiosk token.
+        # A bearer-token demand here would reject the TV before that check.
+        return None
+    if path.startswith("/api/order-board/kiosk-tokens"):
+        return ("perm", "users.manage")
+    if path.startswith("/api/order-board"):
+        return _level(method, "sales_orders.view", "sales_orders.edit")
 
     if path.startswith("/api/settings"):
         # Selling-price view is not enough. These screens show margins and rates.

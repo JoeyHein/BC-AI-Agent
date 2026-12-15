@@ -958,6 +958,15 @@ export const freightEstimatorApi = {
   estimate: (body) => apiClient.post('/api/freight-estimator/estimate', body),
 }
 
+export const orderBoardApi = {
+  board: (headers = {}) => apiClient.get('/api/order-board', { headers }),
+  elevated: (headers = {}) => apiClient.get('/api/order-board/elevated', { headers }),
+  save: (soNumber, body) => apiClient.patch(`/api/order-board/orders/${encodeURIComponent(soNumber)}`, body),
+  tokens: () => apiClient.get('/api/order-board/kiosk-tokens'),
+  createKiosk: (body) => apiClient.post('/api/order-board/kiosk-tokens', body),
+  revokeKiosk: (id) => apiClient.post(`/api/order-board/kiosk-tokens/${id}/revoke`),
+}
+
 export const shopTvApi = {
   enabled: () => apiClient.get('/api/shop-tv/enabled'),
   settings: () => apiClient.get('/api/shop-tv/settings'),
