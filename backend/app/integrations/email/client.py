@@ -484,7 +484,7 @@ class GraphEmailClient:
         stamp = "sentDateTime" if safe_folder == "sentitems" else "receivedDateTime"
         url = (
             f"https://graph.microsoft.com/v1.0/users/{user_email}/mailFolders/{safe_folder}/messages"
-            f"?$select=subject,bodyPreview,sentDateTime,receivedDateTime,from"
+            f"?$select=subject,bodyPreview,sentDateTime,receivedDateTime,from,toRecipients"
             f"&$orderby={stamp} desc&$filter={stamp} ge {since_iso}&$top=50"
         )
         out: List[Dict[str, Any]] = []
@@ -504,6 +504,31 @@ class GraphEmailClient:
             out.extend(data.get("value") or [])
             url = data.get("@odata.nextLink")
         return out
+
+    def search_sent_items(self, user_email: str, phrase: str) -> List[Dict[str, Any]]:
+        """Sent Items that mention ``phrase``. No date lookback. Read-only.
+
+        Used to backfill a purchase order that was emailed before the
+        48-hour inbox window. The caller ignores mail that only went to
+        joey@opendc.ca.
+        """
+        safe = (phrase or "").replace('"', "").strip()
+        if not safe:
+            return []
+        url = (
+            f"https://graph.microsoft.com/v1.0/users/{user_email}/mailFolders/sentitems/messages"
+            f'?$search="{safe}"&$select=subject,bodyPreview,sentDateTime,from,toRecipients&$top=25'
+        )
+        token = self._get_access_token()
+        response = requests.get(
+            url,
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            timeout=60,
+        )
+        if response.status_code >= 400:
+            logger.error("Graph sent search HTTP %s", response.status_code)
+            response.raise_for_status()
+        return list((response.json() or {}).get("value") or [])
 
     # ==================== Sent Items ====================
 

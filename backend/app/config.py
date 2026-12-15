@@ -130,7 +130,9 @@ class Settings(BaseSettings):
     # published sales-order OData page when that page exists.
     ORDER_BOARD_CACHE_SECONDS: int = 180
     ORDER_BOARD_SO_ODATA_ENTITY: str = "SalesOrder"
-    ORDER_BOARD_WORK_DESCRIPTION_FIELD: str = "Work_Description"
+    # Business Central's SalesOrder page publishes WorkDescription.
+    # Work_Description is the name that returns HTTP 400 on this tenant.
+    ORDER_BOARD_WORK_DESCRIPTION_FIELD: str = "WorkDescription"
     # Elevated Doors (separate platform). Empty until Joey sets both.
     # The cookie is a Better Auth session for a Medicine Hat branch
     # manager or dispatcher. These routes have no service key.

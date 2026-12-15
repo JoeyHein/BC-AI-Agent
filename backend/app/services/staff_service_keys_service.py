@@ -54,6 +54,10 @@ RECEIVE_PO = "purchasing:receive_po"
 # Not part of the automation preset. Creates or extends a BC sales quote
 # with spring component lines. An admin puts this on the quoting bot's key.
 SPRING_QUOTE = "quotes:spring_builder"
+# Not on the automation preset. Lets a script import order-board overrides
+# and patch one sales-order row. Reading the board stays on a staff login
+# or the TV kiosk token.
+ORDER_BOARD = "order_board:edit"
 
 # The KPI dashboard reads orders, purchasing, quotes, and inventory.
 # A key needs every one of these. Existing automation keys already have them.
@@ -70,7 +74,7 @@ AUTOMATION_SCOPES = [
     QUOTES_READ,
 ]
 
-_KNOWN_SCOPES = set(AUTOMATION_SCOPES) | {RELEASE_PO, RECEIVE_PO, SPRING_QUOTE}
+_KNOWN_SCOPES = set(AUTOMATION_SCOPES) | {RELEASE_PO, RECEIVE_PO, SPRING_QUOTE, ORDER_BOARD}
 _PRESETS = {"automation": list(AUTOMATION_SCOPES)}
 
 # (method, path regex, scope, extra check)
@@ -188,6 +192,9 @@ _RULES: list[tuple[str, re.Pattern[str], str, Optional[str]]] = [
     # Spring Builder. Not on the automation preset. Preview and commit share
     # this route; commit creates a BC quote, so quotes:read is not enough.
     ("POST", re.compile(r"^/api/spring-builder/quote$"), SPRING_QUOTE, None),
+    # Order-board staff corrections. Not granted by the automation preset.
+    ("POST", re.compile(r"^/api/order-board/import$"), ORDER_BOARD, None),
+    ("PATCH", re.compile(r"^/api/order-board/orders/[^/]+$"), ORDER_BOARD, None),
     ("GET", re.compile(r"^/api/metrics/quoting$"), QUOTES_READ, None),
     # Staff KPI dashboard. GET only. All four read scopes are required.
     ("GET", re.compile(r"^/api/kpi/dashboard$"), ORDERS_READ, "kpi_dashboard"),
@@ -275,7 +282,7 @@ def normalize_scopes(scopes: Optional[list[str]]) -> list[str]:
         elif name in _KNOWN_SCOPES:
             expanded.append(name)
         else:
-            known = ", ".join(["automation", *AUTOMATION_SCOPES, RELEASE_PO, RECEIVE_PO, SPRING_QUOTE])
+            known = ", ".join(["automation", *AUTOMATION_SCOPES, RELEASE_PO, RECEIVE_PO, SPRING_QUOTE, ORDER_BOARD])
             raise ValueError(f"Unknown scope '{name}'. Use one of: {known}")
     seen: set[str] = set()
     out: list[str] = []

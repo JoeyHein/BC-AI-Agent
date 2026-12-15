@@ -1858,25 +1858,89 @@ class BusinessCentralClient:
     def list_sales_order_work_descriptions(self, company_id: Optional[str] = None) -> Dict[str, str]:
         """Sales order number to Work Description. Read-only.
 
-        The standard sales order API does not publish Work Description.
-        Open Distribution types the Upwardor acknowledgement number there.
-        This reads the published OData page (default ``SalesOrder``, field
-        ``Work_Description``). A missing page or field returns an empty map
-        and does not fail the board. Nothing is written.
+        Failures are logged and returned as an empty map so an older caller
+        does not crash. ``read_order_board_work_descriptions`` also returns
+        the error string for the sync summary.
+        """
+        found, _error = self.read_order_board_work_descriptions(company_id)
+        return found
+
+    def read_order_board_work_descriptions(
+        self, company_id: Optional[str] = None
+    ) -> tuple:
+        """``(number -> text, error)``. Error is None when the read worked.
+
+        The published field on this tenant is ``WorkDescription``. The
+        underscored name returns HTTP 400, which used to be swallowed.
+        A 400 tries the other name once. Nothing is written.
         """
         if not self.odata_url:
-            return {}
+            return {}, "odata url is not configured"
         entity = settings.ORDER_BOARD_SO_ODATA_ENTITY or "SalesOrder"
-        field = settings.ORDER_BOARD_WORK_DESCRIPTION_FIELD or "Work_Description"
+        primary = settings.ORDER_BOARD_WORK_DESCRIPTION_FIELD or "WorkDescription"
+        alternate = "Work_Description" if primary != "Work_Description" else "WorkDescription"
+        fields = [primary] if primary == alternate else [primary, alternate]
         try:
             company_segment = self._odata_v4_company_segment(company_id)
         except Exception as exc:
             logger.warning("Work Description company lookup failed: %s", exc)
-            return {}
+            return {}, str(exc)
+        last_error = "failed"
+        for field in fields:
+            found, error = self._read_odata_field_map(company_segment, entity, field)
+            if error is None:
+                return found, None
+            last_error = error
+            if "400" not in error and "property" not in error.lower():
+                break
+        logger.warning("Work Description read failed: %s", last_error)
+        return {}, last_error
+
+    def list_purchase_order_cards(self, company_id: Optional[str] = None) -> tuple:
+        """PurchaseOrderCard rows, or ``([], error)``. Read-only.
+
+        api/v2.0 purchaseOrders does not publish Your Reference or
+        Vendor Order No. Those live on the OData card.
+        """
+        if not self.odata_url:
+            return [], "odata url is not configured"
+        try:
+            company_segment = self._odata_v4_company_segment(company_id)
+        except Exception as exc:
+            logger.warning("PurchaseOrderCard company lookup failed: %s", exc)
+            return [], str(exc)
+        select = "No,Your_Reference,Vendor_Order_No,Promised_Receipt_Date,Expected_Receipt_Date,Status"
         url = (
-            f"{self.odata_url}/{company_segment}/{entity}"
-            f"?$select=No,{field}&$top=500"
+            f"{self.odata_url}/{company_segment}/PurchaseOrderCard"
+            f"?$select={select}"
         )
+        found: List[Dict[str, Any]] = []
+        try:
+            token = self._get_access_token()
+            pages = 0
+            while url:
+                pages += 1
+                if pages > 500:
+                    break
+                resp = requests.get(
+                    url,
+                    headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                    timeout=60,
+                )
+                if resp.status_code >= 400:
+                    detail = (resp.text or "")[:300]
+                    logger.warning("PurchaseOrderCard HTTP %s: %s", resp.status_code, detail)
+                    return [], f"HTTP {resp.status_code}: {detail}"
+                data = resp.json()
+                found.extend(data.get("value") or [])
+                url = data.get("@odata.nextLink")
+        except Exception as exc:
+            logger.warning("PurchaseOrderCard read failed: %s", exc)
+            return [], str(exc)
+        return found, None
+
+    def _read_odata_field_map(self, company_segment: str, entity: str, field: str) -> tuple:
+        url = f"{self.odata_url}/{company_segment}/{entity}?$select=No,{field}"
         found: Dict[str, str] = {}
         try:
             token = self._get_access_token()
@@ -1891,11 +1955,8 @@ class BusinessCentralClient:
                     timeout=60,
                 )
                 if resp.status_code >= 400:
-                    logger.warning(
-                        "Work Description read %s HTTP %s: %s",
-                        entity, resp.status_code, (resp.text or "")[:300],
-                    )
-                    return {}
+                    detail = (resp.text or "")[:300]
+                    return {}, f"HTTP {resp.status_code}: {detail}"
                 data = resp.json()
                 for row in data.get("value") or []:
                     number = str(row.get("No") or row.get("number") or "").strip()
@@ -1904,9 +1965,8 @@ class BusinessCentralClient:
                         found[number] = text if isinstance(text, str) else str(text)
                 url = data.get("@odata.nextLink")
         except Exception as exc:
-            logger.warning("Work Description read failed: %s", exc)
-            return {}
-        return found
+            return {}, str(exc)
+        return found, None
 
     # ==================== Sales Orders (legacy) ====================
 

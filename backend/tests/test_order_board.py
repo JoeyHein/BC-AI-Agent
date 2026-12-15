@@ -25,7 +25,9 @@ from app.db.models import (
     OrderBoardKioskToken,
     OrderBoardOrder,
     OrderBoardOverride,
+    OrderBoardIgnoredPo,
     OrderBoardPoLink,
+    OrderBoardPoNote,
     OrderBoardSyncRun,
     User,
     UserRole,
@@ -691,6 +693,8 @@ def client():
         OrderBoardKioskToken.__table__,
         OrderBoardOrder.__table__,
         OrderBoardPoLink.__table__,
+        OrderBoardPoNote.__table__,
+        OrderBoardIgnoredPo.__table__,
         OrderBoardSyncRun.__table__,
     ):
         table.create(engine, checkfirst=True)

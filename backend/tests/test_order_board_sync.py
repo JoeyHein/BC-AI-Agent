@@ -14,15 +14,18 @@ from sqlalchemy.pool import StaticPool
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.db.models import (
+    OrderBoardIgnoredPo,
     OrderBoardOrder,
     OrderBoardOverride,
     OrderBoardPoLink,
+    OrderBoardPoNote,
     OrderBoardSyncRun,
 )
 from app.services.order_board_service import assemble
 from app.services.order_board_sync import (
     GRAPH_NEEDED,
     apply_snapshot,
+    import_overrides,
     run_sync,
     scan_messages,
     sync_status,
@@ -49,13 +52,14 @@ def _so(number="SO-001410"):
     }
 
 
-def _po(number="PO-001136", status="Draft", description="Built from SO-001410"):
+def _po(number="PO-001136", status="Draft", description="Built from SO-001410", vendor="Upwardor"):
+    number_code = "ELT" if vendor == "Elton" else "UPW"
     return {
         "number": number,
         "status": status,
         "orderDate": "2026-08-01",
-        "vendorNumber": "UPW",
-        "vendorName": "Upwardor",
+        "vendorNumber": number_code,
+        "vendorName": vendor,
         "purchaseOrderLines": [{
             "lineType": "Item",
             "quantity": 2,
@@ -77,6 +81,8 @@ def db():
         OrderBoardOrder.__table__,
         OrderBoardOverride.__table__,
         OrderBoardPoLink.__table__,
+        OrderBoardPoNote.__table__,
+        OrderBoardIgnoredPo.__table__,
         OrderBoardSyncRun.__table__,
     ):
         table.create(engine)
@@ -304,3 +310,179 @@ class TestMailAndSync:
         again = run_sync(db, Ok(), None, now=NOW)
         assert again["status"] == "success"
         assert db.query(OrderBoardOrder).count() == 1
+
+
+class TestPurchaseOrderMatching:
+    def test_work_description_links_a_purchase_order_the_text_scan_missed(self, db):
+        apply_snapshot(
+            db,
+            [_so("SO-001445")],
+            [],
+            [],
+            {"SO-001445": "PO-001157 (Upwardor) Ack: S-ORD117342"},
+            [],
+            now=NOW,
+        )
+        link = db.query(OrderBoardPoLink).one()
+        assert link.po_number == "PO-001157"
+        assert link.origin == "work_description"
+        assert link.vendor_ack == "S-ORD117342"
+        assert link.po_sent is True
+        apply_snapshot(db, [_so("SO-001445")], [], [], {"SO-001445": "PO-001157 (Upwardor) Ack: S-ORD117342"}, [], now=NOW)
+        assert db.query(OrderBoardPoLink).count() == 1
+
+    def test_your_reference_links_the_sales_order(self, db):
+        purchase = _po("PO-001146", status="Draft", description="Door package")
+        purchase["yourReference"] = "SO-001429"
+        apply_snapshot(db, [_so("SO-001429")], [purchase], [], {}, [], now=NOW)
+        link = db.query(OrderBoardPoLink).one()
+        assert link.so_number == "SO-001429"
+        assert link.po_number == "PO-001146"
+
+    def test_closed_work_description_purchase_order_is_received(self, db):
+        apply_snapshot(
+            db,
+            [_so("SO-001241")],
+            [],
+            [{"orderNumber": "PO-000978", "vendorName": "Upwardor"}],
+            {"SO-001241": "PO-000978 (Upwardor) Ack: S-ORD100"},
+            [],
+            now=NOW,
+        )
+        link = db.query(OrderBoardPoLink).one()
+        assert link.received_status == "Received"
+        assert link.vendor_name == "Upwardor"
+        board = assemble(db, now=NOW)
+        assert board["rows"][0]["colour"] == "green"
+
+    def test_draft_with_a_work_description_ack_is_sent(self, db):
+        apply_snapshot(
+            db,
+            [_so()],
+            [_po(status="Draft")],
+            [],
+            {"SO-001410": "PO-001136 (Upwardor) Ack: S-ORD117322"},
+            [],
+            now=NOW,
+        )
+        link = db.query(OrderBoardPoLink).one()
+        assert link.po_status == "Draft"
+        assert link.po_sent is True
+        assert link.vendor_ack == "S-ORD117322"
+        assert assemble(db, now=NOW)["rows"][0]["colour"] == "blue"
+
+    def test_each_work_description_ack_stays_on_its_purchase_order(self, db):
+        text = (
+            "PO-001146 (Upwardor) Ack: S-ORD111 | "
+            "PO-001147 (Elton) Ack: S-ORD222"
+        )
+        apply_snapshot(
+            db,
+            [_so("SO-001429")],
+            [
+                _po("PO-001146", status="Draft", description="no sales order here"),
+                _po("PO-001147", status="Draft", description="also no sales order", vendor="Elton"),
+            ],
+            [],
+            {"SO-001429": text},
+            [],
+            now=NOW,
+        )
+        by_po = {row.po_number: row for row in db.query(OrderBoardPoLink).all()}
+        assert set(by_po) == {"PO-001146", "PO-001147"}
+        assert by_po["PO-001146"].vendor_ack == "S-ORD111"
+        assert by_po["PO-001147"].vendor_ack == "S-ORD222"
+        board = assemble(db, now=NOW)
+        shown = {row["purchase_order"]: row["vendor_ack"] for row in board["rows"]}
+        assert shown == {"PO-001146": "S-ORD111", "PO-001147": "S-ORD222"}
+
+    def test_self_addressed_digest_does_not_count_as_sent(self):
+        found = scan_messages([{
+            "folder": "sent",
+            "subject": "Daily digest",
+            "bodyPreview": "Still open: PO-001136",
+            "sentDateTime": "2026-12-09T15:00:00Z",
+            "from_address": "joey@opendc.ca",
+            "to": "joey@opendc.ca",
+        }])
+        assert found == {}
+
+    def test_import_without_stock_stays_none(self, db):
+        result = import_overrides(db, {"SO-001500": {"links": ["PO-001999"], "note": "Tracks only"}})
+        row = db.query(OrderBoardOverride).filter(OrderBoardOverride.so_number == "SO-001500").one()
+        assert row.stock == "none"
+        assert row.note == "Tracks only"
+        assert result["manual_links"] == 1
+        link = db.query(OrderBoardPoLink).one()
+        assert link.po_number == "PO-001999"
+        assert link.origin == "manual"
+
+    def test_excel_overrides_keep_every_note_and_the_deleted_po_is_ignored(self, db):
+        from pathlib import Path
+        import json
+        path = Path(__file__).resolve().parents[1] / "data" / "order_board_excel_overrides.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        result = import_overrides(db, payload)
+        assert result["po_notes"] == len(payload["po_status"])
+        stock = db.query(OrderBoardOverride).filter(OrderBoardOverride.so_number == "SO-001375").one()
+        assert stock.stock == "full"
+        assert "Pulling from stock" in stock.note
+        link = db.query(OrderBoardPoLink).filter(
+            OrderBoardPoLink.so_number == "SO-001241",
+            OrderBoardPoLink.po_number == "PO-000978",
+        ).one()
+        assert link.origin == "manual"
+        ignored = db.query(OrderBoardPoLink).filter(
+            OrderBoardPoLink.so_number == "SO-001429",
+            OrderBoardPoLink.po_number == "PO-001163",
+        ).one()
+        assert ignored.ignored is True
+        note = db.query(OrderBoardPoNote).filter(OrderBoardPoNote.po_number == "PO-001031").one()
+        assert "Janus" in note.note
+        assert db.query(OrderBoardPoNote).count() == len(payload["po_status"])
+        sos = {row.so_number for row in db.query(OrderBoardOverride).all()}
+        assert set(payload["stock"]) <= sos
+        assert set(payload["so_status"]) <= sos
+        assert set(payload["links"]) <= sos
+        assert set(payload["ignore_pos"]) <= sos
+        panels = {
+            row.so_number
+            for row in db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001060").all()
+        }
+        assert panels == {"SO-001376", "SO-001419", "SO-001428", "SO-001449"}
+        springs = db.query(OrderBoardPoNote).filter(OrderBoardPoNote.po_number == "PO-001172").one()
+        assert "springs from stock" in springs.note
+        hidden = {row.po_number for row in db.query(OrderBoardIgnoredPo).all()}
+        assert hidden == {"PO-001099", "PO-001155", "PO-000885", "PO-001143"}
+        assert result["ignored_pos_global"] == 4
+
+    def test_a_globally_ignored_purchase_order_is_not_linked_from_any_source(self, db):
+        import_overrides(db, {"ignored_pos_global": ["PO-001099"]})
+        purchase = _po("PO-001099", description="Built from SO-001376")
+        purchase["yourReference"] = "SO-001376"
+        apply_snapshot(
+            db,
+            [_so("SO-001376")],
+            [purchase, _po("PO-001136")],
+            [],
+            {"SO-001376": "PO-001099 (Upwardor) Ack: S-ORD117317 | PO-001136 (Upwardor) Ack: S-ORD1"},
+            [],
+            now=NOW,
+        )
+        board = assemble(db, now=NOW)
+        shown = {row["purchase_order"] for row in board["rows"]}
+        assert "PO-001099" not in shown
+        assert "PO-001136" in shown
+        stored = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001099").all()
+        assert stored == [] or all(row.ignored for row in stored)
+
+    def test_order_board_scope_can_import_and_is_not_on_the_automation_preset(self):
+        from app.services.staff_service_keys_service import AUTOMATION_SCOPES, route_allowed
+        allowed, _reason = route_allowed("POST", "/api/order-board/import", b"{}", {"order_board:edit"})
+        assert allowed is True
+        patch, _reason = route_allowed(
+            "PATCH", "/api/order-board/orders/SO-001241", b"{}", {"order_board:edit"}
+        )
+        assert patch is True
+        denied, _reason = route_allowed("POST", "/api/order-board/import", b"{}", set(AUTOMATION_SCOPES))
+        assert denied is False

@@ -377,6 +377,7 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
             "packing_slip_in": row.packing_slip_in,
             "received_status": row.received_status,
             "upwardor": row.upwardor,
+            "note": row.note,
         })
     board = board_from_records(orders, links, generated_at=now or datetime.now(timezone.utc))
     board["sync"] = sync_status(db, moment)
