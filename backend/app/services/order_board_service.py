@@ -377,6 +377,7 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
             "sent_to": row.sent_to,
             "sent_message_link": row.sent_message_link,
             "sent_on_locked": row.sent_on_locked,
+            "sent_source": row.sent_source,
             "vendor_ack": row.vendor_ack,
             "vendor_ack_on": row.vendor_ack_on,
             "ack_override": row.ack_override,

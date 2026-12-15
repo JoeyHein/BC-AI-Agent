@@ -22,8 +22,10 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     op.add_column("order_board_po_links", sa.Column("sent_to", sa.Text(), nullable=True))
     op.add_column("order_board_po_links", sa.Column("sent_message_link", sa.Text(), nullable=True))
+    op.add_column("order_board_po_links", sa.Column("sent_source", sa.String(length=32), nullable=True))
 
 
 def downgrade() -> None:
+    op.drop_column("order_board_po_links", "sent_source")
     op.drop_column("order_board_po_links", "sent_message_link")
     op.drop_column("order_board_po_links", "sent_to")

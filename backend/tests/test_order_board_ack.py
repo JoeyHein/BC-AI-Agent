@@ -20,12 +20,14 @@ from app.db.models import (
     OrderBoardOrder,
     OrderBoardOverride,
     OrderBoardPoLink,
+    OrderBoardPoNote,
 )
 from app.services.order_board_ack import (
     BACKFILL_PATH,
     CONTACTS_PATH,
     ack_overdue_days,
     apply_ack_backfill,
+    apply_send_state,
     load_contacts,
     record_communications,
     run_ack_reminders,
@@ -66,6 +68,7 @@ def db():
         OrderBoardOrder.__table__,
         OrderBoardOverride.__table__,
         OrderBoardPoLink.__table__,
+        OrderBoardPoNote.__table__,
         OrderBoardAckReminder.__table__,
         OrderBoardCommunication.__table__,
     ):
@@ -323,6 +326,48 @@ class TestCommunicationsAndBackfill:
         assert slip_evidence({"subject": "Status", "bodyPreview": "not yet shipped", "attachments": []}) is False
         assert slip_evidence({"subject": "Update", "bodyPreview": "It shipped yesterday", "attachments": []}) is False
         assert slip_evidence({"subject": "PO-001107", "attachments": [{"name": "Pick ticket.pdf"}]}) is True
+
+    def test_an_ack_or_a_vendor_reply_counts_as_sent(self, db):
+        _add(db, "SO-1", "PO-001200", vendor_ack="S-ORD117322", vendor_ack_on=date(2026, 12, 8), po_sent=False, po_sent_on=None)
+        _add(db, "SO-2", "PO-001201", po_sent=False, po_sent_on=None)
+        record_communications(db, [{
+            "id": "reply-1",
+            "folder": "inbox",
+            "subject": "Re: PO-001201",
+            "bodyPreview": "We have your order",
+            "receivedDateTime": "2026-12-04T12:00:00Z",
+            "from_address": "orders@adhguardian.com",
+        }])
+        db.commit()
+        apply_send_state(db)
+        db.commit()
+        acked = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001200").one()
+        assert acked.po_sent is True
+        assert acked.sent_source == "vendor_ack"
+        assert acked.po_sent_on == date(2026, 12, 8)
+        replied = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001201").one()
+        assert replied.po_sent is True
+        assert replied.sent_source == "vendor_reply"
+
+    def test_business_central_subject_counts_without_a_parsed_recipient(self):
+        from app.services.order_board_ack import vendor_send
+        hit = vendor_send({
+            "folder": "sent",
+            "subject": "Purchase Order PO-001146",
+            "from_address": "joey@opendc.ca",
+            "sentDateTime": "2026-12-02T15:00:00Z",
+            "attachments": [{"name": "Purchase Order PO-001146.pdf"}],
+        }, "PO-001146")
+        assert hit is not None
+        assert hit["source"] == "email"
+        assert vendor_send({
+            "folder": "sent",
+            "subject": "Daily digest",
+            "bodyPreview": "Still open: PO-001146",
+            "from_address": "joey@opendc.ca",
+            "to": ["joey@opendc.ca"],
+            "sentDateTime": "2026-12-02T15:00:00Z",
+        }, "PO-001146") is None
 
     def test_released_is_receiving_and_open_without_email_is_not_sent(self):
         from app.services.order_board_status import classify_row, status_label

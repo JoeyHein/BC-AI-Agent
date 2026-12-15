@@ -369,8 +369,9 @@ class TestLinkingAndRows:
         row = _by_so(fallback, "SO-001461")
         assert row["vendor_ack"] == "S-ORD 77"
         assert row["vendor_ack_source"] == "vendor_order_no"
-        assert row["po_sent"] is False
-        assert row["colour"] == "red"
+        assert row["po_sent"] is True
+        assert row["po_sent_source"] == "vendor_ack"
+        assert row["colour"] == "blue"
 
 
 class TestSentDateAndColour:

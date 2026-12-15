@@ -557,10 +557,21 @@ def build_board(
             upwardor = bool(po) and is_upwardor(po.get("vendorNumber") or po.get("vendor_number"), po.get("vendorName") or po.get("vendor_name"))
             slip_in = _packing_slip_in(po, slips)
             status = str((po or {}).get("status") or "").strip().lower()
+            work = work_description_on_order(order) or clean_work_description((work_descriptions or {}).get(so))
+            synced_ack = ""
+            if po:
+                synced_ack = str(po.get("vendor_order_no") or po.get("vendorOrderNo") or po.get("vendor_ack") or "").strip()
+            ack, ack_source = resolve_ack("", work, synced_ack)
+            from app.services.order_board_ack import is_ack_number, is_placeholder_ack
+            if is_placeholder_ack(ack):
+                ack, ack_source = "", None
+            sent = bool(signal["sent"]) or is_ack_number(ack)
+            if sent and not signal["sent"]:
+                signal = {"sent": True, "sent_on": signal.get("sent_on"), "source": "vendor_ack"}
             colour, badges = classify_row(
                 stock=stock,
                 has_po=po is not None,
-                sent=bool(signal["sent"]),
+                sent=sent,
                 received=received,
                 upwardor=upwardor,
                 packing_slip_in=slip_in,
@@ -569,11 +580,6 @@ def build_board(
             )
             if credit and "Credit" not in badges:
                 badges.append("Credit")
-            work = work_description_on_order(order) or clean_work_description((work_descriptions or {}).get(so))
-            synced_ack = ""
-            if po:
-                synced_ack = str(po.get("vendor_order_no") or po.get("vendorOrderNo") or po.get("vendor_ack") or "").strip()
-            ack, ack_source = resolve_ack("", work, synced_ack)
             label = status_label(colour, badges)
             po_number = str(po.get("number") or "").strip() if po else ""
             po_on = parse_date((po or {}).get("orderDate") or (po or {}).get("order_date")) if po else None
@@ -766,7 +772,7 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
                 "po_status": (link or {}).get("po_status") or "",
                 "po_sent": sent,
                 "po_sent_on": _as_iso((link or {}).get("po_sent_on")),
-                "po_sent_source": "bc_order_date" if (link or {}).get("po_sent_on") else ("sent_date_unknown" if sent else None),
+                "po_sent_source": (link or {}).get("sent_source") or ("email" if sent else None),
                 "vendor_ack": ack,
                 "vendor_ack_source": ack_source,
                 "vendor_ack_on": _as_iso(ack_on),

@@ -990,6 +990,7 @@ def backfill_sent_search(db: Session, client, now: datetime) -> int:
             sibling.sent_search_at = now
             if best is not None:
                 sibling.po_sent = True
+                sibling.sent_source = best.get("source") or "email"
                 if best.get("sent_at") is not None:
                     sibling.email_sent_at = best["sent_at"]
                     sibling.po_sent_on = best["sent_at"].date()

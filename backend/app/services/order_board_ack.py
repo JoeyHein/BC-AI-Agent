@@ -498,7 +498,7 @@ def is_ack_number(value) -> bool:
         return True
     if " by " in text.lower():
         return False
-    return bool(re.search(r"\d{4,}", text)) and len(text) <= 40
+    return bool(re.search(r"\d{2,}", text)) and len(text) <= 40
 
 
 def _attachment_names(message: dict) -> list:
@@ -563,14 +563,20 @@ def slip_evidence(message: dict) -> bool:
     return bool(_SLIP_RE.search(blob))
 
 
-def vendor_send(message: dict, po_number: str) -> Optional[dict]:
-    """An opendc.ca Sent Items message to the vendor that names this PO.
+def _header_names_po(message: dict, po_number: str) -> bool:
+    """Subject or attachment, including Business Central's Purchase Order PO-00xxxx."""
+    blob = "\n".join([str(message.get("subject") or ""), *_attachment_names(message)])
+    return po_number in po_numbers_in(blob)
 
-    None when the message does not qualify. The date is the send time.
+
+def vendor_send(message: dict, po_number: str) -> Optional[dict]:
+    """An opendc.ca Sent Items message that names this PO to the vendor.
+
+    The PO has to be in the subject or an attachment name. That is how
+    Business Central sends ``Purchase Order PO-00xxxx``. A copy that only
+    went back to joey@opendc.ca does not count.
     """
-    if paired_ack(message, po_number) is None and po_number not in po_numbers_in("\n".join(_evidence_lines(message))):
-        return None
-    if po_number not in po_numbers_in("\n".join(_evidence_lines(message))):
+    if not _header_names_po(message, po_number):
         return None
     sender = _sender(message)
     folder = str(message.get("folder") or "").lower()
@@ -580,14 +586,30 @@ def vendor_send(message: dict, po_number: str) -> Optional[dict]:
         return None
     recipients = _recipients(message)
     external = [address for address in recipients if address and not address.endswith("@opendc.ca")]
-    if not external:
-        return None
-    if _self_only(sender, recipients):
+    if recipients and not external:
         return None
     return {
         "sent_at": _message_time(message),
         "recipients": ", ".join(external),
         "web_link": str(message.get("webLink") or message.get("web_link") or ""),
+        "source": "email",
+    }
+
+
+def vendor_reply(message: dict, po_number: str) -> Optional[dict]:
+    """A vendor's own reply that names this purchase order."""
+    if po_number not in po_numbers_in("\n".join(_evidence_lines(message))):
+        return None
+    sender = _sender(message)
+    if not sender or sender.endswith("@opendc.ca") or "@" not in sender:
+        return None
+    if str(message.get("id") or message.get("message_id") or "").startswith("audit:"):
+        return None
+    return {
+        "sent_at": _message_time(message),
+        "recipients": sender,
+        "web_link": str(message.get("webLink") or message.get("web_link") or ""),
+        "source": "vendor_reply",
     }
 
 
@@ -853,31 +875,43 @@ def _apply_message_to_link(link: OrderBoardPoLink, message: dict, text: str) -> 
 
 
 def apply_send_state(db: Session, messages: Optional[list] = None) -> dict:
-    """Sent comes from an opendc.ca email to the vendor, or a staff mark.
+    """Sent means the vendor received the purchase order.
 
-    Business Central Open does not keep a purchase order sent. A false
-    packing slip from the word shipped is cleared when no slip or pick
-    ticket is on file.
+    That is an outbound email, an acknowledgement number, a vendor reply
+    that names the PO, or a packing slip. ``sent_at`` is the earliest of
+    those dates. Business Central Open is not a send. A staff mark wins.
     """
     from app.db.models import OrderBoardPoNote
-    sends = {}
+    evidence: dict = {}
     slips = set()
+
+    def add(po_number: str, when, source: str, extra: Optional[dict] = None) -> None:
+        evidence.setdefault(po_number, []).append({
+            "sent_at": when,
+            "source": source,
+            **(extra or {}),
+        })
 
     def take(message: dict) -> None:
         for po_number in po_numbers_in("\n".join(_evidence_lines(message))):
             hit = vendor_send(message, po_number)
             if hit:
-                current = sends.get(po_number)
-                if current is None or _earlier(hit.get("sent_at"), current.get("sent_at")):
-                    sends[po_number] = hit
+                add(po_number, hit.get("sent_at"), "email", hit)
+            reply = vendor_reply(message, po_number)
+            if reply:
+                add(po_number, reply.get("sent_at"), "vendor_reply", reply)
             if slip_evidence(message):
                 slips.add(po_number)
+                add(po_number, _message_time(message), "packing_slip", {
+                    "web_link": str(message.get("webLink") or message.get("web_link") or ""),
+                })
 
     for message in messages or []:
         if isinstance(message, dict):
             take(message)
     for comm in db.query(OrderBoardCommunication).all():
         take({
+            "id": comm.message_id,
             "folder": "sentitems" if comm.direction == "outbound" else "inbox",
             "subject": comm.subject or "",
             "bodyPreview": comm.snippet or "",
@@ -890,29 +924,36 @@ def apply_send_state(db: Session, messages: Optional[list] = None) -> dict:
     noted = {}
     for note in db.query(OrderBoardPoNote).all():
         status = f"{note.status or ''} {note.colour or ''}".lower()
-        if note.sent or "pack" in status or "purple" in status or "shipped" in status:
+        if note.sent or "pack" in status or note.colour == "purple":
             noted[note.po_number] = note
     for link in db.query(OrderBoardPoLink).all():
+        if is_ack_number(link.vendor_ack) or is_ack_number(link.ack_override):
+            when = link.vendor_ack_on or link.ack_on_override
+            add(link.po_number, datetime.combine(when, datetime.min.time()) if when else None, "vendor_ack", {})
+        chosen = _earliest(evidence.get(link.po_number) or [])
         note = noted.get(link.po_number)
         if link.sent_on_locked or (note is not None and note.sent):
             link.po_sent = True
             link.sent_on_locked = True
+            link.sent_source = "staff"
+        elif chosen:
+            link.po_sent = True
+            link.sent_source = chosen["source"]
+            if chosen.get("sent_at") is not None:
+                link.email_sent_at = chosen["sent_at"]
+                link.po_sent_on = chosen["sent_at"].date() if hasattr(chosen["sent_at"], "date") else chosen["sent_at"]
+            if chosen.get("recipients"):
+                link.sent_to = chosen["recipients"]
+            if chosen.get("web_link"):
+                link.sent_message_link = chosen["web_link"]
         else:
-            hit = sends.get(link.po_number)
-            if hit:
-                link.po_sent = True
-                if hit.get("sent_at") is not None:
-                    link.email_sent_at = hit["sent_at"]
-                    link.po_sent_on = hit["sent_at"].date()
-                link.sent_to = hit.get("recipients") or link.sent_to
-                link.sent_message_link = hit.get("web_link") or link.sent_message_link
-            else:
-                link.po_sent = False
-                link.email_sent_at = None
-                link.po_sent_on = None
-                link.sent_to = None
-                link.sent_message_link = None
-        slip_note = note is not None and ("pack" in f"{note.status or ''} {note.colour or ''}".lower() or note.colour == "purple")
+            link.po_sent = False
+            link.sent_source = None
+            link.email_sent_at = None
+            link.po_sent_on = None
+            link.sent_to = None
+            link.sent_message_link = None
+        slip_note = note is not None and note.colour == "purple"
         if link.po_number in slips or slip_note:
             link.packing_slip_in = True
             link.packing_slip = link.packing_slip or "Packing slip in"
@@ -921,7 +962,15 @@ def apply_send_state(db: Session, messages: Optional[list] = None) -> dict:
             if link.packing_slip == "Packing slip in":
                 link.packing_slip = None
         link.updated_at = datetime.utcnow()
-    return {"sent": len(sends), "slips": len(slips)}
+    return {"sent": len(evidence), "slips": len(slips)}
+
+
+def _earliest(candidates: list) -> Optional[dict]:
+    """The oldest dated evidence. A dateless hit is used only when nothing is dated."""
+    dated = [item for item in candidates if item.get("sent_at") is not None]
+    if dated:
+        return min(dated, key=lambda item: item["sent_at"])
+    return candidates[0] if candidates else None
 
 
 def _earlier(left, right) -> bool:

@@ -144,7 +144,8 @@ class TestMailAndSync:
         assert stored.shipped_status == "Not shipped"
         link = db.query(OrderBoardPoLink).one()
         assert link.origin == "sync"
-        assert link.po_sent is False
+        assert link.po_sent is True
+        assert link.sent_source == "vendor_ack"
 
         from app.services.order_board_sync import _manual_link, _set_ignored
         _manual_link(db, "SO-001410", "PO-009999", "Elton", "ELT")
@@ -184,9 +185,8 @@ class TestMailAndSync:
         )
         link = db.query(OrderBoardPoLink).one()
         assert link.po_sent is True
-        assert link.po_sent_on.isoformat() == "2026-12-09"
-        assert link.email_sent_at == datetime(2026, 12, 9, 15, 0)
-        assert link.sent_to == "mpadda@upwardor.com"
+        assert link.po_sent_on.isoformat() == "2026-12-08"
+        assert link.sent_source == "vendor_ack"
         assert link.received_status == "Received"
         board = assemble(db, now=NOW)
         assert board["rows"][0]["colour"] == "green"
@@ -209,8 +209,8 @@ class TestMailAndSync:
         )
         link = db.query(OrderBoardPoLink).one()
         assert link.po_sent is True
-        assert link.po_sent_on.isoformat() == "2026-12-09"
-        assert link.email_sent_at == datetime(2026, 12, 9, 15, 0)
+        assert link.po_sent_on.isoformat() == "2026-12-08"
+        assert link.sent_source == "vendor_ack"
 
     def test_expected_date_and_staff_ack_survive_the_next_sync(self, db):
         from app.services.order_board_sync import set_staff_fields
@@ -267,7 +267,8 @@ class TestMailAndSync:
         assert row["vendor_ack_on"] == "2026-12-01"
         assert row["expected_on"] == "2027-01-15"
         assert row["po_date"] == "2026-08-01"
-        assert row["status_label"] == "PO not sent"
+        assert row["status_label"] == "Sent"
+        assert row["po_sent_source"] == "vendor_ack"
 
     def test_failed_sync_keeps_the_stored_board_and_is_stale(self, db):
         apply_snapshot(db, [_so()], [], [], {}, [], now=NOW)
@@ -337,7 +338,8 @@ class TestPurchaseOrderMatching:
         assert link.po_number == "PO-001157"
         assert link.origin == "work_description"
         assert link.vendor_ack == "S-ORD117342"
-        assert link.po_sent is False
+        assert link.po_sent is True
+        assert link.sent_source == "vendor_ack"
         apply_snapshot(db, [_so("SO-001445")], [], [], {"SO-001445": "PO-001157 (Upwardor) Ack: S-ORD117342"}, [], now=NOW)
         assert db.query(OrderBoardPoLink).count() == 1
 
@@ -377,9 +379,10 @@ class TestPurchaseOrderMatching:
         )
         link = db.query(OrderBoardPoLink).one()
         assert link.po_status == "Draft"
-        assert link.po_sent is False
+        assert link.po_sent is True
+        assert link.sent_source == "vendor_ack"
         assert link.vendor_ack == "S-ORD117322"
-        assert assemble(db, now=NOW)["rows"][0]["colour"] == "red"
+        assert assemble(db, now=NOW)["rows"][0]["colour"] == "blue"
 
     def test_each_work_description_ack_stays_on_its_purchase_order(self, db):
         text = (
