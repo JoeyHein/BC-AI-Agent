@@ -108,8 +108,9 @@ export function buildSampleBoard() {
       const named = number === 'SO-001421' ? 'North Hill Garage' : 'South Hill Doors'
       Object.assign(row, sentPo(row, 'PO-001136', 'Upwardor', 'UPW', '2026-10-02'), {
         customer_name: named,
-        vendor_ack: 'S-ORD 44120',
-        vendor_ack_source: 'work_description',
+        vendor_ack: number === 'SO-001421' ? 'S-ORD117342' : 'SO-888714 / SO-888715',
+        vendor_ack_on: number === 'SO-001421' ? '2026-12-14' : '2026-12-04',
+        vendor_ack_source: 'audit',
       })
     } else if (number === 'SO-001400') {
       rows.push(sentPo({ ...row, customer_name: 'Brooks Builders' }, 'PO-001400', 'Upwardor', 'UPW', '2026-09-12'))
@@ -146,8 +147,9 @@ export function buildSampleBoard() {
         badges: ['Upwardor shipped'],
         packing_slip_in: true,
         packing_slip: 'Packing slip in · Not shipped',
-        vendor_ack: 'S-ORD 43880',
-        vendor_ack_source: 'work_description',
+        vendor_ack: 'Acknowledged by Cardinal · 201042',
+        vendor_ack_on: '',
+        vendor_ack_source: 'staff',
       })
     } else if (number === 'SO-001405') {
       Object.assign(row, sentPo(row, 'PO-001405', 'Upwardor', 'UPW', '2026-08-18'), {
@@ -278,7 +280,7 @@ function decorate(row) {
     status_label: label,
     po_date: poDate,
     expected_on: row.expected_on || (row.purchase_order ? row.requested_date : null),
-    vendor_ack_on: row.vendor_ack_on || (row.vendor_ack ? row.order_date : null),
+    vendor_ack_on: row.vendor_ack_on != null ? (row.vendor_ack_on || null) : (row.vendor_ack ? row.order_date : null),
     ack_overdue: row.ack_overdue || false,
     ack_overdue_days: row.ack_overdue_days || null,
     ack_reminder_on: row.ack_reminder_on || null,

@@ -479,13 +479,25 @@ function splitForTv(board) {
   return { problems, moving, finished }
 }
 
-const COLS = 'minmax(7rem,1.4fr) minmax(6.2rem,0.9fr) minmax(5rem,0.9fr) minmax(8rem,1.3fr) minmax(4.2rem,0.7fr) minmax(12.5rem,1.45fr) minmax(4.2rem,0.7fr) minmax(4.2rem,0.7fr) minmax(4.6rem,0.7fr) 1.6rem'
+const COLS = 'minmax(7rem,1.2fr) minmax(6.2rem,0.8fr) minmax(5rem,0.7fr) minmax(8rem,1.1fr) minmax(4.2rem,0.6fr) minmax(24rem,2.4fr) minmax(4.2rem,0.55fr) minmax(4.2rem,0.55fr) minmax(4.6rem,0.6fr) 1.6rem'
 
 const PILL = {
   red: 'bg-red-600 text-white',
   blue: 'bg-blue-700 text-white',
   purple: 'bg-purple-700 text-white',
   green: 'bg-green-700 text-white',
+}
+
+// Fits "SO-888714 / SO-888715 · Dec 4" and "Acknowledged by Cardinal · 201042".
+const ACK_LINE_MAX = 36
+
+function shortenAckLine(ack, when) {
+  const full = when ? `${ack} · ${when}` : (ack || '—')
+  if (full.length <= ACK_LINE_MAX) return full
+  if (!when) return `${ack.slice(0, ACK_LINE_MAX - 1)}…`
+  const suffix = ` · ${when}`
+  const room = Math.max(6, ACK_LINE_MAX - suffix.length - 1)
+  return `${ack.slice(0, room)}…${suffix}`
 }
 
 function AckCell({ row, className }) {
@@ -499,12 +511,14 @@ function AckCell({ row, className }) {
       </div>
     )
   }
-  const when = row.vendor_ack ? formatDate(row.vendor_ack_on) : ''
-  const title = [row.vendor_ack, when && when !== '—' ? when : '', row.vendor_ack_source].filter(Boolean).join(' · ')
+  const ack = (row.vendor_ack || '').trim()
+  const when = ack ? formatDate(row.vendor_ack_on) : ''
+  const dated = Boolean(ack && when && when !== '—')
+  const full = [ack, dated ? when : '', row.vendor_ack_source].filter(Boolean).join(' · ')
+  const shown = shortenAckLine(ack, dated ? when : '')
   return (
-    <div className={className} title={title || undefined}>
-      <div className="truncate">{row.vendor_ack || '—'}</div>
-      {row.vendor_ack && when && when !== '—' && <div className="truncate text-[10px] text-gray-700">{when}</div>}
+    <div className={`${className} whitespace-nowrap`} title={full || undefined}>
+      {shown}
     </div>
   )
 }
