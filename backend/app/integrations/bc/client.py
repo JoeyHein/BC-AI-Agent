@@ -1779,10 +1779,35 @@ class BusinessCentralClient:
         )
         return self._paginate_v2(url, "purchase receipts")
 
-    def _paginate_v2(self, url: str, label: str) -> List[Dict[str, Any]]:
-        """Follow @odata.nextLink through a v2.0 collection, returning all rows."""
+    def list_purchase_receipt_headers(self, company_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Posted purchase-receipt headers. Read-only.
+
+        ``orderNumber`` is the purchase order. No line expand, no date
+        filter, no ``$top``. Used to mark a purchase order received.
+        """
+        cid = company_id or self.company_id
+        url = (
+            f"{self.base_url}/companies({cid})/purchaseReceipts"
+            f"?$select=number,orderNumber,postingDate,vendorNumber,vendorName"
+        )
+        return self._paginate_v2(url, "purchase receipt headers", strict=True)
+
+    def _paginate_v2(self, url: str, label: str, *, strict: bool = False) -> List[Dict[str, Any]]:
+        """Follow @odata.nextLink through a v2.0 collection, returning all rows.
+
+        ``strict`` raises instead of returning a short list. The order board
+        uses that so a failed page cannot look like a complete set.
+        """
         out: List[Dict[str, Any]] = []
+        pages = 0
         while url:
+            pages += 1
+            if pages > 500:
+                message = f"BC pagination for {label} exceeded 500 pages"
+                logger.error(message)
+                if strict:
+                    raise RuntimeError(message)
+                break
             token = self._get_access_token()
             resp = requests.get(
                 url,
@@ -1790,13 +1815,98 @@ class BusinessCentralClient:
                 timeout=60,
             )
             if resp.status_code >= 400:
-                logger.error(f"BC API error fetching {label}: {resp.status_code} {resp.text[:300]}")
+                message = f"BC API error fetching {label}: {resp.status_code} {resp.text[:300]}"
+                logger.error(message)
+                if strict:
+                    raise RuntimeError(message)
                 break
             data = resp.json()
             out.extend(data.get("value", []))
             url = data.get("@odata.nextLink")
         logger.info(f"Fetched {len(out)} {label} from BC (paginated)")
         return out
+
+    def list_all_sales_orders(self, company_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Every sales order on api/v2.0 ``salesOrders``. Read-only.
+
+        No ``$filter``, no ``$top``, and no ``fullyShipped`` clause. Posted
+        orders leave this entity; everything still on it is returned.
+        ``@odata.nextLink`` is followed. Lines are expanded so shipped
+        status can be read from quantities. ``fullyShipped`` is not reliable
+        on this tenant.
+        """
+        cid = company_id or self.company_id
+        url = (
+            f"{self.base_url}/companies({cid})/salesOrders"
+            f"?$expand=salesOrderLines"
+        )
+        return self._paginate_v2(url, "sales orders", strict=True)
+
+    def list_all_purchase_orders(self, company_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Every purchase order on api/v2.0 ``purchaseOrders``. Read-only.
+
+        No status or date filter and no ``$top``. Lines are expanded.
+        Posted purchase orders leave this entity.
+        """
+        cid = company_id or self.company_id
+        url = (
+            f"{self.base_url}/companies({cid})/purchaseOrders"
+            f"?$expand=purchaseOrderLines"
+        )
+        return self._paginate_v2(url, "purchase orders", strict=True)
+
+    def list_sales_order_work_descriptions(self, company_id: Optional[str] = None) -> Dict[str, str]:
+        """Sales order number to Work Description. Read-only.
+
+        The standard sales order API does not publish Work Description.
+        Open Distribution types the Upwardor acknowledgement number there.
+        This reads the published OData page (default ``SalesOrder``, field
+        ``Work_Description``). A missing page or field returns an empty map
+        and does not fail the board. Nothing is written.
+        """
+        if not self.odata_url:
+            return {}
+        entity = settings.ORDER_BOARD_SO_ODATA_ENTITY or "SalesOrder"
+        field = settings.ORDER_BOARD_WORK_DESCRIPTION_FIELD or "Work_Description"
+        try:
+            company_segment = self._odata_v4_company_segment(company_id)
+        except Exception as exc:
+            logger.warning("Work Description company lookup failed: %s", exc)
+            return {}
+        url = (
+            f"{self.odata_url}/{company_segment}/{entity}"
+            f"?$select=No,{field}&$top=500"
+        )
+        found: Dict[str, str] = {}
+        try:
+            token = self._get_access_token()
+            pages = 0
+            while url:
+                pages += 1
+                if pages > 500:
+                    break
+                resp = requests.get(
+                    url,
+                    headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                    timeout=60,
+                )
+                if resp.status_code >= 400:
+                    logger.warning(
+                        "Work Description read %s HTTP %s: %s",
+                        entity, resp.status_code, (resp.text or "")[:300],
+                    )
+                    return {}
+                data = resp.json()
+                for row in data.get("value") or []:
+                    number = str(row.get("No") or row.get("number") or "").strip()
+                    text = row.get(field)
+                    if number and text:
+                        found[number] = text if isinstance(text, str) else str(text)
+                url = data.get("@odata.nextLink")
+        except Exception as exc:
+            logger.warning("Work Description read failed: %s", exc)
+            return {}
+        return found
 
     # ==================== Sales Orders (legacy) ====================
 

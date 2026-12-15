@@ -125,6 +125,18 @@ class Settings(BaseSettings):
     VENDOR_ACK_BC_ODATA_ENTITY: str = "PurchaseOrder"
     VENDOR_ACK_BC_ODATA_FIELD: str = "Vendor_Order_No"
 
+    # Order board. BC calls are cached so the office TV does not hammer the API.
+    # Work Description is not on api/v2.0 salesOrders; it is read from the
+    # published sales-order OData page when that page exists.
+    ORDER_BOARD_CACHE_SECONDS: int = 180
+    ORDER_BOARD_SO_ODATA_ENTITY: str = "SalesOrder"
+    ORDER_BOARD_WORK_DESCRIPTION_FIELD: str = "Work_Description"
+    # Elevated Doors (separate platform). Empty until Joey sets both.
+    # The cookie is a Better Auth session for a Medicine Hat branch
+    # manager or dispatcher. These routes have no service key.
+    ELEVATED_DOORS_BASE_URL: Optional[str] = None
+    ELEVATED_DOORS_COOKIE: Optional[str] = None
+
     # Shop days after a supplier's expected receipt before the sales order
     # can leave. Used only to decide whether that supplier date makes the
     # sales order late against the customer's requested date.

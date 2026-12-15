@@ -108,6 +108,22 @@ class SchedulerService:
         )
         logger.info("✓ Scheduled: Sales order sync every 2 hours, 08:00-18:00 America/Edmonton (Mon-Fri)")
 
+        # Order board — every 15 minutes through the work day. Reads BC and,
+        # when Graph is configured, Joey's Sent Items and Inbox. Portal only.
+        self.scheduler.add_job(
+            func=self._order_board_sync_job,
+            trigger=CronTrigger(
+                day_of_week="mon-fri",
+                hour="7-18",
+                minute="*/15",
+                timezone="America/Edmonton",
+            ),
+            id="order_board_sync",
+            name="Order board sync — BC plus Outlook, portal only",
+            replace_existing=True,
+        )
+        logger.info("✓ Scheduled: Order board sync every 15 minutes, 07:00-18:45 America/Edmonton (Mon-Fri)")
+
         # Weekly-email send queue — fire portal-scheduled campaigns once due.
         # Mailchimp's native scheduling is paid; instead the /schedule endpoint
         # parks a built draft locally (status='scheduled') and this job sends it
@@ -681,6 +697,25 @@ class SchedulerService:
             logger.info(f"Vendor ack intake complete: {result}")
         except Exception as e:
             logger.error(f"Vendor ack intake job failed: {e}", exc_info=True)
+        finally:
+            if db is not None:
+                try:
+                    db.close()
+                except Exception:
+                    pass
+
+    def _order_board_sync_job(self):
+        """Refresh the stored order board. Does not write to Business Central."""
+        db = None
+        try:
+            db = SessionLocal()
+            from app.integrations.bc.client import bc_client
+            from app.integrations.email.client import graph_client
+            from app.services.order_board_sync import run_sync
+            result = run_sync(db, bc_client, graph_client)
+            logger.info("Order board sync: %s", result.get("status"))
+        except Exception as exc:
+            logger.error("Order board sync failed: %s", exc, exc_info=True)
         finally:
             if db is not None:
                 try:

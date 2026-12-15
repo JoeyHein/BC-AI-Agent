@@ -475,6 +475,36 @@ class GraphEmailClient:
             resp.raise_for_status()
         return resp.content
 
+    def list_messages_since(self, user_email: str, folder: str, since_iso: str) -> List[Dict[str, Any]]:
+        """Messages in one folder since an ISO time. Follows @odata.nextLink.
+
+        ``folder`` is ``sentitems`` or ``inbox``. Read-only. Caps at 20 pages.
+        """
+        safe_folder = "sentitems" if folder == "sentitems" else "inbox"
+        stamp = "sentDateTime" if safe_folder == "sentitems" else "receivedDateTime"
+        url = (
+            f"https://graph.microsoft.com/v1.0/users/{user_email}/mailFolders/{safe_folder}/messages"
+            f"?$select=subject,bodyPreview,sentDateTime,receivedDateTime,from"
+            f"&$orderby={stamp} desc&$filter={stamp} ge {since_iso}&$top=50"
+        )
+        out: List[Dict[str, Any]] = []
+        pages = 0
+        while url and pages < 20:
+            pages += 1
+            token = self._get_access_token()
+            response = requests.get(
+                url,
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                timeout=60,
+            )
+            if response.status_code >= 400:
+                logger.error("Graph folder %s HTTP %s", safe_folder, response.status_code)
+                response.raise_for_status()
+            data = response.json()
+            out.extend(data.get("value") or [])
+            url = data.get("@odata.nextLink")
+        return out
+
     # ==================== Sent Items ====================
 
     def get_sent_emails(self, user_email: str, days_back: int = 90, max_count: int = 100) -> List[Dict[str, Any]]:

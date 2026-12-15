@@ -3256,3 +3256,151 @@ class PackingSlip(Base):
 
     def __repr__(self):
         return f"<PackingSlip({self.shipment_number} {self.status})>"
+
+
+class OrderBoardOrder(Base):
+    """Last synced Business Central sales order. The board reads this, not BC.
+
+    Sync updates the Business Central columns. Stock and notes live on
+    ``order_board_overrides`` and are not columns here, so a sync cannot
+    overwrite them.
+    """
+
+    __tablename__ = "order_board_orders"
+
+    id = Column(Integer, primary_key=True, index=True)
+    so_number = Column(String(40), nullable=False, unique=True, index=True)
+    bc_id = Column(String(80), nullable=True)
+    in_bc = Column(Boolean, nullable=False, default=True, index=True)
+    order_date = Column(Date, nullable=True)
+    customer_name = Column(String(255), nullable=True)
+    customer_number = Column(String(40), nullable=True)
+    customer_po = Column(String(80), nullable=True)
+    amount = Column(Float, nullable=True)
+    requested_date = Column(Date, nullable=True)
+    promised_date = Column(Date, nullable=True)
+    shipped_status = Column(String(40), nullable=False, default="Not shipped")
+    credit = Column(Boolean, nullable=False, default=False)
+    work_description = Column(String(200), nullable=True)
+    ack_override = Column(String(80), nullable=True)
+    ack_on_override = Column(Date, nullable=True)
+    expected_override = Column(Date, nullable=True)
+    synced_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<OrderBoardOrder({self.so_number} in_bc={self.in_bc})>"
+
+
+class OrderBoardPoLink(Base):
+    """One sales-order to purchase-order link, including mail evidence.
+
+    ``origin`` is sync or manual. ``ignored`` is a staff choice. A sync
+    never deletes a manual link, never clears ``ignored``, and never
+    turns an ignored link back on.
+    """
+
+    __tablename__ = "order_board_po_links"
+    __table_args__ = (
+        UniqueConstraint("so_number", "po_number", name="uq_order_board_po_link"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    so_number = Column(String(40), nullable=False, index=True)
+    po_number = Column(String(40), nullable=False, index=True)
+    vendor_name = Column(String(255), nullable=True)
+    vendor_number = Column(String(40), nullable=True)
+    origin = Column(String(20), nullable=False, default="sync")
+    ignored = Column(Boolean, nullable=False, default=False)
+    po_status = Column(String(40), nullable=True)
+    po_order_date = Column(Date, nullable=True)
+    po_sent = Column(Boolean, nullable=False, default=False)
+    po_sent_on = Column(Date, nullable=True)
+    email_sent_at = Column(DateTime, nullable=True)
+    vendor_ack = Column(String(80), nullable=True)
+    vendor_ack_on = Column(Date, nullable=True)
+    ack_override = Column(String(80), nullable=True)
+    ack_on_override = Column(Date, nullable=True)
+    expected_on = Column(Date, nullable=True)
+    expected_source = Column(String(20), nullable=True)
+    expected_override = Column(Date, nullable=True)
+    packing_slip = Column(String(120), nullable=True)
+    packing_slip_in = Column(Boolean, nullable=False, default=False)
+    received_status = Column(String(40), nullable=False, default="Not received")
+    upwardor = Column(Boolean, nullable=False, default=False)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<OrderBoardPoLink({self.so_number} {self.po_number} {self.origin})>"
+
+
+class OrderBoardSyncRun(Base):
+    """One order-board sync. Success and failure are both kept."""
+
+    __tablename__ = "order_board_sync_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    finished_at = Column(DateTime, nullable=True)
+    status = Column(String(20), nullable=False, default="running", index=True)
+    error = Column(Text, nullable=True)
+    summary_json = Column(JSON, nullable=True)
+
+    def __repr__(self):
+        return f"<OrderBoardSyncRun({self.id} {self.status})>"
+
+
+class OrderBoardOverride(Base):
+    """Portal-only stock mark and note for one sales order.
+
+    Business Central is not updated. ``stock`` is none, partial, or full.
+    Partial means part of the order is in stock and the note says what
+    still has to be purchased (tracks on SO-001410). Full is the Excel
+    board's pulled-from-stock mark.
+    """
+
+    __tablename__ = "order_board_overrides"
+
+    id = Column(Integer, primary_key=True, index=True)
+    so_number = Column(String(40), nullable=False, unique=True, index=True)
+    stock = Column(String(20), nullable=False, default="none")
+    note = Column(Text, nullable=True)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+    def __repr__(self):
+        return f"<OrderBoardOverride({self.so_number} {self.stock})>"
+
+
+class OrderBoardKioskToken(Base):
+    """Read-only token for the office order-board TV.
+
+    A cast URL cannot safely hold a staff login. This token is a separate
+    secret, hashed at rest, accepted only by the board read, and revoked
+    from the order board. It does not expire, so the TV stays signed in.
+    The plaintext is shown once. ``scope`` stays ``order_board:read``.
+    """
+
+    __tablename__ = "order_board_kiosk_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(200), nullable=False)
+    key_prefix = Column(String(12), nullable=False, index=True)
+    key_hash = Column(String(64), nullable=False)
+    scope = Column(String(40), nullable=False, default="order_board:read")
+    status = Column(String(20), nullable=False, default="active", index=True)
+    created_by_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    last_used_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    revoked_by_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    def __repr__(self):
+        return (
+            f"<OrderBoardKioskToken(id={self.id}, name='{self.name}', "
+            f"prefix='{self.key_prefix}', status='{self.status}')>"
+        )
