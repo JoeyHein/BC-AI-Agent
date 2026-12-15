@@ -44,6 +44,8 @@ class OverrideIn(BaseModel):
     ignore_po: str | None = None
     ack_hold: str | None = None
     tpl_stock: bool | None = None
+    mark_sent: bool | None = None
+    sent_on: str | None = None
     po_number: str | None = None
     vendor_ack: str | None = None
     vendor_ack_on: str | None = None
@@ -206,6 +208,27 @@ def update_order_override(
                 _set_ignored(db, so, po, True)
             db.commit()
         fields = body.model_fields_set
+        if "mark_sent" in fields:
+            from app.services.order_board_sync import _po_number
+            from app.services.late_orders import parse_date
+            from app.db.models import OrderBoardPoLink
+            po = _po_number(body.po_number or "")
+            if not po:
+                raise ValueError("Purchase order number is required")
+            rows = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == po).all()
+            if not rows:
+                raise ValueError("That purchase order is not on the board")
+            sent_on = parse_date(body.sent_on) if body.sent_on else None
+            for link in rows:
+                if body.mark_sent:
+                    link.po_sent = True
+                    link.sent_on_locked = True
+                    link.po_sent_on = sent_on or link.po_sent_on
+                else:
+                    link.sent_on_locked = False
+                    link.po_sent = False
+                    link.po_sent_on = None
+            db.commit()
         if "ack_hold" in fields or "tpl_stock" in fields:
             from app.services.order_board_ack import normalize_ack_hold, set_po_flags
             from app.services.order_board_sync import _po_number

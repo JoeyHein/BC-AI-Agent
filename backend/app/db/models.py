@@ -3318,6 +3318,10 @@ class OrderBoardPoLink(Base):
     # Staff sent date from the Excel board. Sync does not replace it.
     sent_on_locked = Column(Boolean, nullable=False, default=False)
     email_sent_at = Column(DateTime, nullable=True)
+    sent_to = Column(Text, nullable=True)
+    sent_message_link = Column(Text, nullable=True)
+    # email, vendor_ack, vendor_reply, packing_slip, or staff.
+    sent_source = Column(String(32), nullable=True)
     # When the Sent Items search for this PO last ran. Stops a repeat every sync.
     sent_search_at = Column(DateTime, nullable=True)
     note = Column(Text, nullable=True)

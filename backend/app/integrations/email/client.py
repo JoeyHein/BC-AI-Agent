@@ -506,29 +506,51 @@ class GraphEmailClient:
         return out
 
     def search_sent_items(self, user_email: str, phrase: str) -> List[Dict[str, Any]]:
-        """Sent Items that mention ``phrase``. No date lookback. Read-only.
+        """Sent Items that name ``phrase``. No date lookback. Read-only.
 
-        Used to backfill a purchase order that was emailed before the
-        48-hour inbox window. The caller ignores mail that only went to
-        joey@opendc.ca.
+        A body-only search ranks recent planning digests first and hides an
+        older ``Purchase Order PO-00xxxx``. The subject query is run as well,
+        and each query follows ``@odata.nextLink`` (no date filter).
         """
         safe = (phrase or "").replace('"', "").strip()
         if not safe:
             return []
+        found: List[Dict[str, Any]] = []
+        seen = set()
+        for query in (f"subject:{safe}", safe):
+            for message in self._search_folder(user_email, "sentitems", query):
+                message_id = message.get("id")
+                if message_id in seen:
+                    continue
+                seen.add(message_id)
+                found.append(message)
+        return found
+
+    def _search_folder(self, user_email: str, folder: str, query: str) -> List[Dict[str, Any]]:
+        """One Graph $search with no date filter. Follows nextLink, capped at 8 pages."""
+        safe_folder = "sentitems" if folder == "sentitems" else "inbox"
+        stamp = "sentDateTime" if safe_folder == "sentitems" else "receivedDateTime"
         url = (
-            f"https://graph.microsoft.com/v1.0/users/{user_email}/mailFolders/sentitems/messages"
-            f'?$search="{safe}"&$select=id,subject,bodyPreview,sentDateTime,from,toRecipients,webLink,hasAttachments&$top=25'
+            f"https://graph.microsoft.com/v1.0/users/{user_email}/mailFolders/{safe_folder}/messages"
+            f'?$search="{query}"&$select=id,subject,bodyPreview,{stamp},from,toRecipients,webLink,hasAttachments&$top=25'
         )
-        token = self._get_access_token()
-        response = requests.get(
-            url,
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-            timeout=60,
-        )
-        if response.status_code >= 400:
-            logger.error("Graph sent search HTTP %s", response.status_code)
-            response.raise_for_status()
-        return list((response.json() or {}).get("value") or [])
+        out: List[Dict[str, Any]] = []
+        pages = 0
+        while url and pages < 8:
+            pages += 1
+            token = self._get_access_token()
+            response = requests.get(
+                url,
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                timeout=60,
+            )
+            if response.status_code >= 400:
+                logger.error("Graph %s search HTTP %s", safe_folder, response.status_code)
+                response.raise_for_status()
+            data = response.json()
+            out.extend(data.get("value") or [])
+            url = data.get("@odata.nextLink")
+        return out
 
     def search_messages(self, user_email: str, folder: str, phrase: str) -> List[Dict[str, Any]]:
         """Inbox or Sent Items that mention ``phrase``. No date lookback. Read-only."""
@@ -537,21 +559,7 @@ class GraphEmailClient:
         safe = (phrase or "").replace('"', "").strip()
         if not safe:
             return []
-        url = (
-            "https://graph.microsoft.com/v1.0/users/"
-            f"{user_email}/mailFolders/inbox/messages"
-            f'?$search="{safe}"&$select=id,subject,bodyPreview,receivedDateTime,from,toRecipients,webLink,hasAttachments&$top=25'
-        )
-        token = self._get_access_token()
-        response = requests.get(
-            url,
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-            timeout=60,
-        )
-        if response.status_code >= 400:
-            logger.error("Graph inbox search HTTP %s", response.status_code)
-            response.raise_for_status()
-        return list((response.json() or {}).get("value") or [])
+        return self._search_folder(user_email, "inbox", safe)
 
     def list_attachments(self, user_email: str, message_id: str) -> List[Dict[str, Any]]:
         """Attachment names and Graph ids. The file bytes stay in the mailbox."""
