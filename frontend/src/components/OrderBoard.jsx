@@ -479,7 +479,7 @@ function splitForTv(board) {
   return { problems, moving, finished }
 }
 
-const COLS = 'minmax(7rem,1.4fr) minmax(6.2rem,0.9fr) minmax(5rem,0.9fr) minmax(8rem,1.3fr) minmax(4.2rem,0.7fr) minmax(6.5rem,1fr) minmax(4.2rem,0.7fr) minmax(4.2rem,0.7fr) minmax(4.6rem,0.7fr) 1.6rem'
+const COLS = 'minmax(7rem,1.4fr) minmax(6.2rem,0.9fr) minmax(5rem,0.9fr) minmax(8rem,1.3fr) minmax(4.2rem,0.7fr) minmax(12.5rem,1.45fr) minmax(4.2rem,0.7fr) minmax(4.2rem,0.7fr) minmax(4.6rem,0.7fr) 1.6rem'
 
 const PILL = {
   red: 'bg-red-600 text-white',
@@ -492,10 +492,10 @@ function AckCell({ row, className }) {
   if (row.ack_overdue) {
     const sent = row.ack_reminder_on ? formatDate(row.ack_reminder_on) : 'not yet'
     const title = `No ack after ${row.ack_overdue_days} days, reminder sent ${sent}`
+    const detail = row.ack_reminder_on ? 'PO reminder' : 'overdue'
     return (
-      <div className={`${className} font-semibold text-red-700`} title={title}>
-        <div>Pending</div>
-        <div className="text-[10px] font-medium">{row.ack_reminder_on ? formatDate(row.ack_reminder_on) : 'no reminder'}</div>
+      <div className={`${className} whitespace-nowrap font-semibold text-red-700`} title={title}>
+        Pending · {detail}
       </div>
     )
   }
