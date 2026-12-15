@@ -3332,10 +3332,70 @@ class OrderBoardPoLink(Base):
     packing_slip_in = Column(Boolean, nullable=False, default=False)
     received_status = Column(String(40), nullable=False, default="Not received")
     upwardor = Column(Boolean, nullable=False, default=False)
+    # Staff exclusion from the ack reminder. ``on_hold`` or ``no_ack``.
+    ack_hold = Column(String(20), nullable=True)
+    # Guardian 3PL stock in Redcliff. The reminder asks them to confirm, not ship.
+    tpl_stock = Column(Boolean, nullable=False, default=False)
+    item_summary = Column(String(160), nullable=True)
+    ack_source = Column(String(32), nullable=True)
+    shipped_on = Column(Date, nullable=True)
+    comms_search_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
     def __repr__(self):
         return f"<OrderBoardPoLink({self.so_number} {self.po_number} {self.origin})>"
+
+
+class OrderBoardAckReminder(Base):
+    """One purchase order included in a vendor acknowledgement reminder.
+
+    A real send (``dry_run`` false) is the 48-hour clock. A dry run is
+    only a log of what the job would have sent while the flag is off.
+    """
+
+    __tablename__ = "order_board_ack_reminders"
+
+    id = Column(Integer, primary_key=True, index=True)
+    po_number = Column(String(40), nullable=False, index=True)
+    vendor_key = Column(String(40), nullable=True)
+    vendor_name = Column(String(255), nullable=True)
+    recipients = Column(Text, nullable=True)
+    subject = Column(String(200), nullable=True)
+    sent_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    dry_run = Column(Boolean, nullable=False, default=True)
+
+
+class OrderBoardCommunication(Base):
+    """One vendor email about a purchase order, inbound or outbound.
+
+    ``web_link`` opens the message in Outlook. ``attachment_refs`` points
+    at the Graph attachment when the file itself is not copied into the portal.
+    """
+
+    __tablename__ = "order_board_communications"
+    __table_args__ = (
+        UniqueConstraint(
+            "message_id", "po_number", "so_number",
+            name="uq_order_board_communication",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    po_number = Column(String(40), nullable=False, index=True)
+    so_number = Column(String(40), nullable=False, default="", index=True)
+    direction = Column(String(12), nullable=False)
+    occurred_at = Column(DateTime, nullable=True, index=True)
+    from_address = Column(String(255), nullable=True)
+    to_addresses = Column(Text, nullable=True)
+    subject = Column(String(300), nullable=True)
+    snippet = Column(Text, nullable=True)
+    message_id = Column(String(220), nullable=False)
+    web_link = Column(Text, nullable=True)
+    attachment_names = Column(Text, nullable=True)
+    attachment_refs = Column(Text, nullable=True)
+    kind = Column(String(32), nullable=False, default="other")
+    vendor_key = Column(String(40), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class OrderBoardPoNote(Base):

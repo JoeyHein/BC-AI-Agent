@@ -23,6 +23,7 @@ from app.db.models import (
     IncomingShipmentNotice,
     OpsTrackedLine,
     OpsTrackedPo,
+    OrderBoardAckReminder,
     OrderBoardOrder,
     OrderBoardOverride,
     OrderBoardPoLink,
@@ -354,6 +355,11 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
             "stock": mark.get("stock") or "none",
             "note": mark.get("note") or "",
         })
+    last_reminder = {}
+    for reminder in db.query(OrderBoardAckReminder).filter(OrderBoardAckReminder.dry_run.is_(False)).all():
+        current = last_reminder.get(reminder.po_number)
+        if current is None or (reminder.sent_at and reminder.sent_at > current):
+            last_reminder[reminder.po_number] = reminder.sent_at
     links = []
     for row in db.query(OrderBoardPoLink).all():
         links.append({
@@ -378,6 +384,12 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
             "received_status": row.received_status,
             "upwardor": row.upwardor,
             "note": row.note,
+            "ack_hold": row.ack_hold,
+            "ack_source": row.ack_source,
+            "tpl_stock": row.tpl_stock,
+            "item_summary": row.item_summary,
+            "shipped_on": row.shipped_on,
+            "ack_reminder_on": last_reminder.get(row.po_number),
         })
     board = board_from_records(orders, links, generated_at=now or datetime.now(timezone.utc))
     board["sync"] = sync_status(db, moment)

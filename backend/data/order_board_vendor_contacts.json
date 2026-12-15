@@ -1,0 +1,74 @@
+[
+  {
+    "key": "upwardor",
+    "label": "Upwardor",
+    "match": ["upwardor", "upw"],
+    "domains": ["upwardor.com"],
+    "to": ["mpadda@upwardor.com"],
+    "cc": ["mviljoen@upwardor.com"]
+  },
+  {
+    "key": "guardian",
+    "label": "ADH Guardian",
+    "match": ["guardian", "adh"],
+    "domains": ["adhguardian.com", "guardiandoor.com"],
+    "to": ["orders@adhguardian.com"],
+    "cc": ["brian@adhguardian.com", "doug@adhguardian.com"]
+  },
+  {
+    "key": "elton",
+    "label": "Elton",
+    "match": ["elton"],
+    "domains": ["eltonmanufacturing.com"],
+    "to": ["sales@eltonmanufacturing.com", "keith@eltonmanufacturing.com"],
+    "cc": []
+  },
+  {
+    "key": "dek",
+    "label": "DEK Canada",
+    "match": ["dek"],
+    "domains": ["dekcanada.com"],
+    "to": ["calgarysales@dekcanada.com"],
+    "cc": []
+  },
+  {
+    "key": "janus",
+    "label": "Janus",
+    "match": ["janus"],
+    "domains": ["janusintl.com"],
+    "to": ["michelle.ducharme@janusintl.com"],
+    "cc": []
+  },
+  {
+    "key": "nice",
+    "label": "Nice",
+    "match": ["nice", "micanan"],
+    "domains": ["niceforyou.com", "micanan.com"],
+    "to": [],
+    "cc": []
+  },
+  {
+    "key": "nwd",
+    "label": "Hormann",
+    "match": ["hormann", "northwest door", "nwd"],
+    "domains": ["hormann.ca"],
+    "to": [],
+    "cc": []
+  },
+  {
+    "key": "cardinal",
+    "label": "Cardinal",
+    "match": ["cardinal"],
+    "domains": ["cardinaldoor.com"],
+    "to": [],
+    "cc": []
+  },
+  {
+    "key": "ultralite",
+    "label": "Ultra-Lite",
+    "match": ["ultra-lite", "ultralite", "ultra lite"],
+    "domains": ["ultralitedoors.ca"],
+    "to": [],
+    "cc": []
+  }
+]

@@ -484,7 +484,7 @@ class GraphEmailClient:
         stamp = "sentDateTime" if safe_folder == "sentitems" else "receivedDateTime"
         url = (
             f"https://graph.microsoft.com/v1.0/users/{user_email}/mailFolders/{safe_folder}/messages"
-            f"?$select=subject,bodyPreview,sentDateTime,receivedDateTime,from,toRecipients"
+            f"?$select=id,subject,bodyPreview,sentDateTime,receivedDateTime,from,toRecipients,webLink,hasAttachments"
             f"&$orderby={stamp} desc&$filter={stamp} ge {since_iso}&$top=50"
         )
         out: List[Dict[str, Any]] = []
@@ -517,7 +517,7 @@ class GraphEmailClient:
             return []
         url = (
             f"https://graph.microsoft.com/v1.0/users/{user_email}/mailFolders/sentitems/messages"
-            f'?$search="{safe}"&$select=subject,bodyPreview,sentDateTime,from,toRecipients&$top=25'
+            f'?$search="{safe}"&$select=id,subject,bodyPreview,sentDateTime,from,toRecipients,webLink,hasAttachments&$top=25'
         )
         token = self._get_access_token()
         response = requests.get(
@@ -529,6 +529,56 @@ class GraphEmailClient:
             logger.error("Graph sent search HTTP %s", response.status_code)
             response.raise_for_status()
         return list((response.json() or {}).get("value") or [])
+
+    def search_messages(self, user_email: str, folder: str, phrase: str) -> List[Dict[str, Any]]:
+        """Inbox or Sent Items that mention ``phrase``. No date lookback. Read-only."""
+        if folder == "sentitems":
+            return self.search_sent_items(user_email, phrase)
+        safe = (phrase or "").replace('"', "").strip()
+        if not safe:
+            return []
+        url = (
+            "https://graph.microsoft.com/v1.0/users/"
+            f"{user_email}/mailFolders/inbox/messages"
+            f'?$search="{safe}"&$select=id,subject,bodyPreview,receivedDateTime,from,toRecipients,webLink,hasAttachments&$top=25'
+        )
+        token = self._get_access_token()
+        response = requests.get(
+            url,
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            timeout=60,
+        )
+        if response.status_code >= 400:
+            logger.error("Graph inbox search HTTP %s", response.status_code)
+            response.raise_for_status()
+        return list((response.json() or {}).get("value") or [])
+
+    def list_attachments(self, user_email: str, message_id: str) -> List[Dict[str, Any]]:
+        """Attachment names and Graph ids. The file bytes stay in the mailbox."""
+        url = (
+            f"https://graph.microsoft.com/v1.0/users/{user_email}/messages/{message_id}/attachments"
+            "?$select=id,name,contentType,size"
+        )
+        token = self._get_access_token()
+        response = requests.get(
+            url,
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            timeout=60,
+        )
+        if response.status_code >= 400:
+            logger.error("Graph attachments HTTP %s", response.status_code)
+            response.raise_for_status()
+        refs = []
+        for item in (response.json() or {}).get("value") or []:
+            attachment_id = item.get("id") or ""
+            refs.append({
+                "name": item.get("name") or "",
+                "id": attachment_id,
+                "contentType": item.get("contentType") or "",
+                "size": item.get("size"),
+                "reference": f"graph://{user_email}/{message_id}/{attachment_id}",
+            })
+        return refs
 
     # ==================== Sent Items ====================
 
