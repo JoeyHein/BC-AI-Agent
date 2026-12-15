@@ -16,9 +16,10 @@ Business Central. The reads that match the wall are:
   and GET /api/v1/invoices?status=sent
   The owner dashboard field data.tiles.openArCents is the same total.
 
-Those routes require a signed-in session. This repo has no service key
-for them. Until ELEVATED_DOORS_BASE_URL and ELEVATED_DOORS_COOKIE are
-set, the panel stays empty and names the endpoint. It does not invent jobs.
+Those routes accept X-Elevated-Service-Key (a hashed key minted on
+Elevated Doors) or, when that key is empty, a Better Auth cookie.
+Until ELEVATED_DOORS_BASE_URL and one of those secrets are set, the
+panel stays empty and names the endpoint. It does not invent jobs.
 """
 
 from __future__ import annotations
@@ -72,6 +73,7 @@ def _blank(reason: str) -> dict:
     return {
         "connected": False,
         "reason": reason,
+        "newDoor": None,
         "panels": [
             {**panel, "items": [], "summary": None, "error": None}
             for panel in PANELS
@@ -122,20 +124,24 @@ def elevated_snapshot(
 ) -> dict:
     """Live Elevated Doors reads, or an empty panel that names the missing session."""
     base = (settings.ELEVATED_DOORS_BASE_URL or "").rstrip("/")
+    service_key = (settings.ELEVATED_DOORS_SERVICE_KEY or "").strip()
     cookie = (settings.ELEVATED_DOORS_COOKIE or "").strip()
-    if not base or not cookie:
+    if not base or not (service_key or cookie):
         return _blank(
             "Not connected. Set ELEVATED_DOORS_BASE_URL to https://elevated-doors.com "
-            "and ELEVATED_DOORS_COOKIE to a Better Auth session for a Medicine Hat "
-            "branch manager or dispatcher. These routes have no service key."
+            "and ELEVATED_DOORS_SERVICE_KEY to the office TV key. "
+            "ELEVATED_DOORS_COOKIE is used only when the key is empty."
         )
 
-    def default_fetch(url: str, cookie_value: str):
-        return requests.get(
-            url,
-            headers={"Cookie": cookie_value, "Accept": "application/json"},
-            timeout=8,
-        )
+    credential = service_key or cookie
+
+    def default_fetch(url: str, credential_value: str):
+        headers = {"Accept": "application/json"}
+        if service_key:
+            headers["X-Elevated-Service-Key"] = credential_value
+        else:
+            headers["Cookie"] = credential_value
+        return requests.get(url, headers=headers, timeout=8)
 
     fetch = fetch or default_fetch
     today = (now or datetime.now(EDMONTON)).strftime("%Y-%m-%d")
@@ -146,7 +152,7 @@ def elevated_snapshot(
         nonlocal any_ok
         meta = next(panel for panel in PANELS if panel["id"] == panel_id)
         try:
-            status, body = _get(fetch, url, cookie)
+            status, body = _get(fetch, url, credential)
         except Exception as exc:
             logger.warning("Elevated Doors %s failed: %s", panel_id, exc)
             panels.append({**meta, "items": [], "summary": None, "error": "The request failed"})
@@ -211,8 +217,8 @@ def elevated_snapshot(
     sent = f"{base}/api/v1/invoices?status=sent&limit=50"
     # Two status filters. Merge after both calls by inlining a combined summarize.
     try:
-        status_a, body_a = _get(fetch, finalized, cookie)
-        status_b, body_b = _get(fetch, sent, cookie)
+        status_a, body_a = _get(fetch, finalized, credential)
+        status_b, body_b = _get(fetch, sent, credential)
     except Exception as exc:
         logger.warning("Elevated Doors invoices failed: %s", exc)
         status_a, body_a, status_b, body_b = 0, None, 0, None
@@ -230,10 +236,25 @@ def elevated_snapshot(
     # Keep panel order stable: today, upcoming, quotes, invoices.
     order = {panel["id"]: index for index, panel in enumerate(PANELS)}
     panels.sort(key=lambda panel: order.get(panel["id"], 99))
-    if not any_ok:
+    new_door = _new_door(fetch, base, credential)
+    if not any_ok and not new_door:
         return {
             "connected": False,
-            "reason": "Elevated Doors rejected the session. The cookie may have expired.",
+            "reason": "Elevated Doors rejected the credential. The service key may be revoked, or the cookie may have expired.",
+            "newDoor": None,
             "panels": panels,
         }
-    return {"connected": True, "reason": None, "panels": panels}
+    return {"connected": True, "reason": None, "newDoor": new_door, "panels": panels}
+
+
+def _new_door(fetch: Callable, base: str, credential: str):
+    """New-door snapshot. A missing route does not invent visits or spend."""
+    try:
+        status, body = _get(fetch, f"{base}/api/v1/order-board/new-door", credential)
+    except Exception as exc:
+        logger.warning("Elevated Doors new-door read failed: %s", exc)
+        return None
+    if status != 200 or not isinstance(body, dict):
+        return None
+    data = body.get("data")
+    return data if isinstance(data, dict) else None

@@ -171,7 +171,7 @@ export default function OrderBoard() {
     if (sample) {
       const mod = await import('./orderBoardSample.js')
       setBoard(mod.buildSampleBoard())
-      setElevated(ELEVATED_OFFLINE)
+      setElevated(mod.sampleElevated)
       setError('')
       setLoading(false)
       return
@@ -692,41 +692,67 @@ function FitColumn({ title, rows, empty, tone }) {
   )
 }
 
+function money(cents) {
+  if (cents == null) return '—'
+  return new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD', maximumFractionDigits: 0 }).format(cents / 100)
+}
+
 function ElevatedSide({ data, clock }) {
+  const door = data?.newDoor
+  const byId = Object.fromEntries((data?.panels || []).map((panel) => [panel.id, panel]))
+  const serviceLine = [
+    byId.upcoming?.summary,
+    byId.invoices?.summary,
+  ].filter(Boolean).join(' · ')
   return (
-    <section className="flex min-h-0 min-w-0 flex-col bg-slate-950 text-white">
-      <header className="flex items-end justify-between gap-3 px-4 py-3">
+    <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-slate-950 text-white">
+      <header className="flex items-baseline justify-between gap-2 px-3 py-2">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-white/60">Elevated Doors</p>
-          <h1 className="text-3xl font-semibold leading-none">Today</h1>
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-white/60">Elevated Doors</p>
+          <h1 className="text-xl font-semibold leading-none">New doors</h1>
         </div>
-        <p className="text-2xl font-semibold">{clock}</p>
+        <p className="text-sm font-semibold">{clock}</p>
       </header>
-      <p className="px-4 pb-2 text-sm leading-snug text-amber-200">{data?.connected ? 'Live from elevated-doors.com' : 'Not connected. No jobs are shown.'}</p>
-      <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-3 px-3 pb-3">
-        {(data?.panels || []).map((panel) => (
-          <article key={panel.id} className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-white/15 bg-white text-gray-950">
-            <h2 className="bg-slate-900 px-3 py-2 text-xl font-semibold text-white">{panel.title}</h2>
-            <div className="min-h-0 flex-1 overflow-hidden px-3 py-2">
-              {panel.items?.length > 0 ? (
-                <ul className="flex h-full flex-col">
-                  {panel.items.slice(0, 8).map((item, index) => (
-                    <li key={`${panel.id}-${index}`} className="flex min-h-0 flex-1 items-center justify-between gap-2 overflow-hidden border-t border-gray-100 text-lg first:border-t-0">
-                      <span className="truncate font-medium">{item.label}</span>
-                      <span className="shrink-0 text-gray-600">{item.detail}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <div>
-                  <p className="text-lg font-semibold text-gray-800">{panel.summary || panel.error || 'Waiting for a session'}</p>
-                  <p className="mt-2 text-sm leading-snug text-gray-700">{panel.endpoint}</p>
-                  <p className="mt-2 text-xs leading-snug text-gray-500">{panel.auth}</p>
-                </div>
-              )}
+      <p className="px-3 pb-1 text-[11px] leading-snug text-amber-200">
+        {data?.connected ? 'Live from elevated-doors.com' : (data?.reason || 'Not connected. No jobs are shown.')}
+      </p>
+      <div className="min-h-0 flex-1 space-y-2 overflow-hidden px-2 pb-2 text-[12px] leading-tight">
+        <article className="rounded border border-white/15 bg-white px-2 py-1.5 text-gray-950">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Site visits</h2>
+          {door ? (
+            <ul>
+              {door.visits.today.map((row) => (
+                <li key={`t-${row.customer}`} className="truncate">{row.time || 'time not set'} {row.customer} · {row.town || '—'} · {row.status}</li>
+              ))}
+              {door.visits.upcoming.map((row) => (
+                <li key={`u-${row.customer}`} className="truncate text-gray-700">{row.time || 'time not set'} {row.customer} · {row.town || '—'}</li>
+              ))}
+              {door.visits.todayCount + door.visits.upcomingCount === 0 && <li>None booked</li>}
+            </ul>
+          ) : <p>Not connected</p>}
+        </article>
+        <article className="rounded border border-white/15 bg-white px-2 py-1.5 text-gray-950">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Pipeline</h2>
+          {door ? (
+            <div>
+              <p>{door.pipeline.openCount} open · {money(door.pipeline.openValueCents)} · {door.pipeline.followUpCount} awaiting follow-up · won {door.pipeline.wonThisMonth.count} ({money(door.pipeline.wonThisMonth.valueCents)})</p>
+              <p className="text-gray-600">Follow-up dates: not tracked yet</p>
             </div>
-          </article>
-        ))}
+          ) : <p>Not connected</p>}
+        </article>
+        <article className="rounded border border-white/15 bg-white px-2 py-1.5 text-gray-950">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Marketing</h2>
+          {door ? (
+            <div>
+              <p>This month: {door.marketing.leadsBySource.month.map((row) => `${row.source} ${row.count}`).join(', ') || 'no door-sale sources'}</p>
+              <p>Week: {door.marketing.leadsBySource.week.map((row) => `${row.source} ${row.count}`).join(', ') || 'none'}</p>
+              <p>{door.marketing.funnel.leads} leads → {door.marketing.funnel.siteVisits} visits → {door.marketing.funnel.quotes} quotes → {door.marketing.funnel.won} won</p>
+              <p>{door.marketing.adSpend.spendCents > 0 ? `Ad spend ${money(door.marketing.adSpend.spendCents)} · ${money(door.marketing.adSpend.costPerLeadCents)} per lead` : 'No new-door ad spend recorded'}</p>
+              <p className="text-gray-600">Google Business, Meta, website form: not tracked yet</p>
+            </div>
+          ) : <p>Not connected. Google Business, Meta, and website form are not tracked yet.</p>}
+        </article>
+        {serviceLine && <p className="px-1 text-[11px] text-white/70">Service: {serviceLine}</p>}
       </div>
     </section>
   )
