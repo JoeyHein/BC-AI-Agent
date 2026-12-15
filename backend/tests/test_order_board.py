@@ -564,9 +564,11 @@ class TestElevatedDoorsPanel:
     def test_without_a_session_the_panels_name_the_endpoint_and_stay_empty(self, monkeypatch):
         monkeypatch.setattr("app.services.order_board_elevated.settings.ELEVATED_DOORS_BASE_URL", None)
         monkeypatch.setattr("app.services.order_board_elevated.settings.ELEVATED_DOORS_COOKIE", None)
+        monkeypatch.setattr("app.services.order_board_elevated.settings.ELEVATED_DOORS_SERVICE_KEY", None)
         payload = elevated_snapshot()
         assert payload["connected"] is False
-        assert "ELEVATED_DOORS_COOKIE" in payload["reason"]
+        assert "ELEVATED_DOORS_SERVICE_KEY" in payload["reason"]
+        assert payload["newDoor"] is None
         titles = [panel["title"] for panel in payload["panels"]]
         assert titles == ["Today", "Upcoming", "Open quotes", "Unpaid invoices"]
         blob = str(payload)
@@ -579,6 +581,7 @@ class TestElevatedDoorsPanel:
     def test_a_live_payload_is_passed_through_without_added_rows(self, monkeypatch):
         monkeypatch.setattr("app.services.order_board_elevated.settings.ELEVATED_DOORS_BASE_URL", "https://elevated-doors.com")
         monkeypatch.setattr("app.services.order_board_elevated.settings.ELEVATED_DOORS_COOKIE", "session=test")
+        monkeypatch.setattr("app.services.order_board_elevated.settings.ELEVATED_DOORS_SERVICE_KEY", None)
 
         class Response:
             def __init__(self, body):
@@ -614,6 +617,34 @@ class TestElevatedDoorsPanel:
         assert [item["label"] for item in by_id["quotes"]["items"]] == ["Quote Customer"]
         assert by_id["invoices"]["items"][0]["label"] == "Owes"
         assert "Closed Quote" not in str(by_id["quotes"])
+
+    def test_service_key_is_sent_and_the_cookie_is_not(self, monkeypatch):
+        monkeypatch.setattr("app.services.order_board_elevated.settings.ELEVATED_DOORS_BASE_URL", "https://elevated-doors.com")
+        monkeypatch.setattr("app.services.order_board_elevated.settings.ELEVATED_DOORS_SERVICE_KEY", "edk_test")
+        monkeypatch.setattr("app.services.order_board_elevated.settings.ELEVATED_DOORS_COOKIE", "session=leftover")
+        seen = []
+
+        class Response:
+            status_code = 200
+
+            def json(self):
+                return {"ok": True, "data": {"jobs": [], "tiles": {"bookingsFuture": 1}, "rows": []}}
+
+        class DoorResponse(Response):
+            def json(self):
+                return {"ok": True, "data": {"visits": {"today": [], "upcoming": []}, "marketing": {"gaps": ["Follow-up dates are not tracked yet."]}}}
+
+        def fetch_all(url, credential):
+            seen.append((url, credential))
+            if url.endswith("/new-door"):
+                return DoorResponse()
+            return Response()
+
+        payload = elevated_snapshot(fetch=fetch_all)
+        assert payload["connected"] is True
+        assert seen
+        assert {credential for _url, credential in seen} == {"edk_test"}
+        assert payload["newDoor"]["marketing"]["gaps"][0].startswith("Follow-up")
 
 
 class TestReadsAndCache:

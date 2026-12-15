@@ -1,5 +1,47 @@
 /** Realistic 51-order snapshot for local preview. Production builds do not load this. */
 
+export const sampleElevated = {
+  connected: false,
+  reason: 'Preview. Not a live Elevated Doors pull.',
+  panels: [
+    { id: 'today', title: 'Today', endpoint: '', auth: '', items: [], summary: '1 on the board', error: null },
+    { id: 'upcoming', title: 'Upcoming', endpoint: '', auth: '', items: [], summary: '4 booked ahead', error: null },
+    { id: 'quotes', title: 'Open quotes', endpoint: '', auth: '', items: [], summary: '2 open', error: null },
+    { id: 'invoices', title: 'Unpaid invoices', endpoint: '', auth: '', items: [], summary: '1 unpaid', error: null },
+  ],
+  newDoor: {
+    visits: {
+      today: [{ customer: 'Preview — Hat', town: 'Medicine Hat', time: '10:30', status: 'scheduled' }],
+      upcoming: [{ customer: 'Preview — Redcliff', town: 'Redcliff', time: 'Thu 14:00', status: 'scheduled' }],
+      todayCount: 1,
+      upcomingCount: 1,
+    },
+    pipeline: {
+      openCount: 4,
+      openValueCents: 1860000,
+      open: [{ customer: 'Preview — Dunmore', valueCents: 420000, ageDays: 6, status: 'shared' }],
+      followUpCount: 2,
+      followUp: [{ customer: 'Preview — Dunmore', valueCents: 420000, ageDays: 6, status: 'shared' }],
+      followUpDatesTracked: false,
+      wonThisMonth: { count: 2, valueCents: 910000 },
+    },
+    marketing: {
+      leadsBySource: {
+        week: [{ source: 'widget', count: 3 }],
+        month: [{ source: 'widget', count: 8 }, { source: 'office', count: 2 }],
+      },
+      funnel: { leads: 8, siteVisits: 5, quotes: 4, won: 2, note: 'Door-sale status counts. Not a linked conversion.' },
+      adSpend: { spendCents: 0, leads: 0, costPerLeadCents: null, channels: [] },
+      gaps: [
+        'Google Business, Meta ads, and the website form are not tracked on a new-door lead.',
+        'Follow-up dates are not tracked yet.',
+        'A lead, a site visit, a quote, and a win are not stored as one path.',
+      ],
+    },
+  },
+}
+
+
 const CUSTOMERS = [
   'Prairie Door Co',
   'North Hill Garage',

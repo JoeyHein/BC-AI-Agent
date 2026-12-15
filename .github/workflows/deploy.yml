@@ -54,10 +54,39 @@ jobs:
     steps:
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          ELEVATED_DOORS_SERVICE_KEY: ${{ secrets.ELEVATED_DOORS_SERVICE_KEY }}
         with:
           host:     ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           password: ${{ secrets.SERVER_PASSWORD }}
+          # Passed as a remote env var. The action only prints it when debug is on, which stays off.
+          envs: ELEVATED_DOORS_SERVICE_KEY
           script: |
+            set -euo pipefail
+            ENV_FILE=/opt/bc-ai-agent/.env
+            if [ -z "${ELEVATED_DOORS_SERVICE_KEY:-}" ]; then
+              echo "ELEVATED_DOORS_SERVICE_KEY is empty; skipping Elevated Doors env upsert"
+            else
+              upsert_env() {
+                local file="$1" name="$2" value="$3" tmp
+                tmp=$(mktemp)
+                if [ -f "$file" ]; then
+                  grep -E -v "^[[:space:]]*(export[[:space:]]+)?${name}=" "$file" > "$tmp" || true
+                fi
+                printf '%s=%s\n' "$name" "$value" >> "$tmp"
+                if [ -f "$file" ]; then
+                  cat "$tmp" > "$file"
+                  rm -f "$tmp"
+                else
+                  install -m 600 "$tmp" "$file"
+                  rm -f "$tmp"
+                fi
+              }
+              mkdir -p /opt/bc-ai-agent
+              upsert_env "$ENV_FILE" ELEVATED_DOORS_BASE_URL "https://elevated-doors.com"
+              upsert_env "$ENV_FILE" ELEVATED_DOORS_SERVICE_KEY "$ELEVATED_DOORS_SERVICE_KEY"
+              echo "Upserted Elevated Doors base URL and service key into .env"
+            fi
             cd /opt/bc-ai-agent
             bash scripts/deploy.sh

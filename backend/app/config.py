@@ -135,11 +135,12 @@ class Settings(BaseSettings):
     ORDER_BOARD_WORK_DESCRIPTION_FIELD: str = "WorkDescription"
     # Acknowledgement reminders. Off logs the messages and does not send them.
     ACK_REMINDER_EMAILS_ENABLED: bool = False
-    # Elevated Doors (separate platform). Empty until Joey sets both.
-    # The cookie is a Better Auth session for a Medicine Hat branch
-    # manager or dispatcher. These routes have no service key.
+    # Elevated Doors (separate platform). The service key is preferred.
+    # It is minted on Elevated Doors and shown once. The cookie is a
+    # Better Auth session used only when the key is empty.
     ELEVATED_DOORS_BASE_URL: Optional[str] = None
     ELEVATED_DOORS_COOKIE: Optional[str] = None
+    ELEVATED_DOORS_SERVICE_KEY: Optional[str] = None
 
     # Shop days after a supplier's expected receipt before the sales order
     # can leave. Used only to decide whether that supplier date makes the
