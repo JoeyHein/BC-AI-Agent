@@ -42,6 +42,10 @@ class OverrideIn(BaseModel):
     link_po: str | None = None
     link_vendor: str | None = None
     ignore_po: str | None = None
+    po_number: str | None = None
+    vendor_ack: str | None = None
+    vendor_ack_on: str | None = None
+    expected_on: str | None = None
 
 
 class ImportIn(BaseModel):
@@ -190,6 +194,20 @@ def update_order_override(
                     raise ValueError("Purchase order number is required")
                 _set_ignored(db, so, po, True)
             db.commit()
+        fields = body.model_fields_set
+        if {"vendor_ack", "vendor_ack_on", "expected_on"} & fields:
+            from app.services.order_board_sync import set_staff_fields
+            set_staff_fields(
+                db,
+                so_number,
+                po_number=body.po_number or "",
+                vendor_ack=body.vendor_ack,
+                vendor_ack_on=body.vendor_ack_on,
+                expected_on=body.expected_on,
+                set_ack="vendor_ack" in fields,
+                set_ack_on="vendor_ack_on" in fields,
+                set_expected="expected_on" in fields,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:

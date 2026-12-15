@@ -164,6 +164,8 @@ export default function OrderBoard() {
   const [tokenName, setTokenName] = useState('Office TV')
   const [freshToken, setFreshToken] = useState(null)
   const [saving, setSaving] = useState('')
+  const [showNotes, setShowNotes] = useState(false)
+  const [openNotes, setOpenNotes] = useState({})
 
   async function load() {
     if (sample) {
@@ -238,6 +240,20 @@ export default function OrderBoard() {
           }))
           return
         }
+        if (extra.vendor_ack != null || extra.vendor_ack_on != null || extra.expected_on != null) {
+          setBoard((current) => ({
+            ...current,
+            rows: (current.rows || []).map((item) => (item.id === row.id ? {
+              ...item,
+              vendor_ack: extra.vendor_ack != null ? extra.vendor_ack : item.vendor_ack,
+              vendor_ack_on: extra.vendor_ack_on != null ? extra.vendor_ack_on : item.vendor_ack_on,
+              expected_on: extra.expected_on != null ? extra.expected_on : item.expected_on,
+              note,
+              stock,
+            } : item)),
+          }))
+          return
+        }
         if (extra.link_po) {
           setBoard((current) => ({
             ...current,
@@ -246,8 +262,9 @@ export default function OrderBoard() {
               id: `${row.sales_order}|${extra.link_po}`,
               purchase_order: extra.link_po,
               vendor_name: extra.link_vendor || '',
-              colour: 'unsent',
-              badges: ['PO not sent'],
+              colour: 'red',
+              status_label: 'Not sent',
+              badges: ['Not sent'],
               po_sent: false,
               po_status: 'Manual',
               link_origin: 'manual',
@@ -294,32 +311,29 @@ export default function OrderBoard() {
   }
 
   if (tv) {
-    const split = splitForTv(board)
     return (
-      <div className="grid h-screen grid-cols-2 overflow-hidden bg-white text-gray-950">
+      <div className="grid h-screen overflow-hidden bg-white text-gray-950" style={{ gridTemplateColumns: '65% 35%' }}>
         <section className="flex min-h-0 min-w-0 flex-col border-r border-gray-300">
           <SyncBanner sync={board.sync} forceStale={sample && new URLSearchParams(location.search).get('stale') === '1'} />
-          <header className="flex items-end justify-between gap-3 bg-odc-900 px-4 py-3 text-white">
+          <header className="flex items-center justify-between gap-3 bg-odc-900 px-3 py-1.5 text-white">
             <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-widest text-white/70">Open Distribution</p>
-              <h1 className="text-3xl font-semibold leading-none">Orders</h1>
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-white/70">Open Distribution</p>
+              <h1 className="text-xl font-semibold leading-none">Orders</h1>
             </div>
+            <Legend legend={board.legend} counts={board.colour_counts} />
             <div className="text-right">
-              <p className="text-2xl font-semibold leading-none">{formatWhen(clock.toISOString())}</p>
-              <p className="mt-1 text-sm text-white/80">{board.sales_order_count} sales orders · no scroll</p>
+              <p className="text-lg font-semibold leading-none">{formatWhen(clock.toISOString())}</p>
+              <p className="text-[11px] text-white/80">{board.sales_order_count} sales orders · {board.row_count} rows</p>
             </div>
           </header>
-          <div className="flex flex-wrap gap-2 border-b border-gray-200 px-3 py-2">
-            <Legend legend={board.legend} counts={board.colour_counts} />
-          </div>
-          <div className="grid min-h-0 flex-1 grid-cols-2">
-            <FitColumn title="Needs action" rows={split.problems} empty="No open problems" tone="text-red-800" />
-            <FitColumn title="Sent or on the way" rows={split.moving} empty="Nothing in transit" tone="text-blue-900" />
-          </div>
-          <footer className="truncate border-t border-green-700 bg-green-600 px-3 py-2 text-sm font-semibold text-white">
-            {split.finished.length} finished, collapsed
-            {split.finished.length > 0 ? ` · ${split.finished.join(' ')}` : ''}
-          </footer>
+          <OrderTable
+            rows={board.rows || []}
+            dense
+            showNotes={showNotes}
+            openNotes={openNotes}
+            onToggleNotes={() => setShowNotes((value) => !value)}
+            onToggleRow={(id) => setOpenNotes((current) => ({ ...current, [id]: !current[id] }))}
+          />
         </section>
         <ElevatedSide data={elevated} clock={formatWhen(clock.toISOString())} />
       </div>
@@ -367,13 +381,19 @@ export default function OrderBoard() {
           <input aria-label="Filter by sales order" value={salesOrder} onChange={(event) => setSalesOrder(event.target.value)} placeholder="SO-001410" className="mt-1 block min-h-10 w-40 rounded-md border border-gray-300 px-3 text-sm" />
         </label>
         <p className="self-end pb-2 text-sm text-gray-500">Showing {filtered.length} of {board.row_count}</p>
+        <button type="button" onClick={() => setShowNotes((value) => !value)} className="self-end rounded-md border border-gray-300 bg-white px-3 py-2 text-sm">
+          {showNotes ? 'Hide notes' : 'Show notes'}
+        </button>
       </div>
       <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
-        <BoardTable
+        <OrderTable
           rows={filtered}
           editable={editable}
           saving={saving}
           onSave={saveRow}
+          showNotes={showNotes}
+          openNotes={openNotes}
+          onToggleRow={(id) => setOpenNotes((current) => ({ ...current, [id]: !current[id] }))}
         />
       </div>
       <p className="max-w-4xl text-xs text-gray-500">{board.linking_note} Amount is the sales order total and is counted once when an order has more than one purchase order. Updated {formatWhen(board.generated_at)}.</p>
@@ -457,6 +477,107 @@ function splitForTv(board) {
     if (!active.has(row.sales_order) && !finished.includes(row.sales_order)) finished.push(row.sales_order)
   }
   return { problems, moving, finished }
+}
+
+const COLS = 'minmax(7rem,1.4fr) minmax(6.2rem,0.9fr) minmax(5rem,0.9fr) minmax(8rem,1.3fr) minmax(4.2rem,0.7fr) minmax(6.5rem,1fr) minmax(4.2rem,0.7fr) minmax(4.2rem,0.7fr) minmax(4.6rem,0.7fr) 1.6rem'
+
+const PILL = {
+  red: 'bg-red-600 text-white',
+  blue: 'bg-blue-700 text-white',
+  purple: 'bg-purple-700 text-white',
+  green: 'bg-green-700 text-white',
+}
+
+function noteText(row) {
+  const parts = []
+  if (row.note) parts.push(row.note)
+  if (row.work_description && row.work_description !== row.vendor_ack) parts.push(row.work_description)
+  return parts.join(' · ')
+}
+
+function OrderTable({ rows, dense, editable, saving, onSave, showNotes, openNotes, onToggleNotes, onToggleRow }) {
+  const type = dense ? 'text-[clamp(11px,0.95vh,15px)] leading-tight' : 'text-sm'
+  const head = dense ? 'px-1 py-0.5 text-left text-[10px] font-bold uppercase tracking-wide text-gray-600' : 'px-2 py-2 text-left text-xs font-semibold uppercase tracking-wide text-gray-500'
+  const cell = dense ? 'px-1 py-0 truncate' : 'px-2 py-2 truncate'
+  return (
+    <div className={dense ? 'flex min-h-0 flex-1 flex-col' : ''}>
+      {dense && (
+        <div className="flex justify-end border-b border-gray-200 bg-gray-50 px-2 py-0.5">
+          <button type="button" onClick={onToggleNotes} className="text-[11px] font-semibold text-odc-800">
+            {showNotes ? 'Hide notes' : 'Show notes'}
+          </button>
+        </div>
+      )}
+      <div className={dense ? 'grid shrink-0 border-b border-gray-300 bg-gray-50' : 'grid min-w-[920px] border-b border-gray-200 bg-gray-50'} style={{ gridTemplateColumns: COLS }}>
+        {['Customer', 'SO', 'Cust PO', 'Our PO', 'PO date', 'Ack', 'Ack date', 'Expected', 'Status', ''].map((label) => (
+          <div key={label || 'notes'} className={head}>{label}</div>
+        ))}
+      </div>
+      <div className={dense ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : ''}>
+        {rows.length === 0 && <p className="px-3 py-6 text-gray-500">No orders match.</p>}
+        {rows.map((row) => {
+          const open = showNotes || openNotes?.[row.id]
+          return (
+            <div key={row.id} className={`${dense ? 'flex min-h-0 flex-1 flex-col justify-center overflow-hidden border-b border-black/10' : 'border-b border-black/10'} ${ROW_CLASS[row.colour] || ''}`}>
+              <div className={`grid items-center ${type}`} style={{ gridTemplateColumns: COLS }}>
+                <div className={cell} title={row.customer_name}>{row.customer_name || '—'}</div>
+                <div className={`${cell} font-semibold`}>{row.sales_order}</div>
+                <div className={cell} title={row.customer_po}>{row.customer_po || '—'}</div>
+                <div className={cell} title={`${row.purchase_order || ''} ${row.vendor_name || ''}`}>
+                  {row.purchase_order || '—'}{row.vendor_name ? ` ${row.vendor_name}` : ''}
+                </div>
+                <div className={cell}>{formatDate(row.po_date)}</div>
+                <div className={cell} title={row.vendor_ack}>{row.vendor_ack || '—'}</div>
+                <div className={cell}>{formatDate(row.vendor_ack_on)}</div>
+                <div className={cell}>{formatDate(row.expected_on)}</div>
+                <div className={cell}>
+                  <span className={`inline-block rounded-full px-1.5 py-0 font-semibold ${PILL[row.colour] || 'bg-gray-500 text-white'}`}>{row.status_label || '—'}</span>
+                </div>
+                <button type="button" aria-label={`Notes for ${row.sales_order}`} onClick={() => onToggleRow(row.id)} className="px-0.5 text-center font-bold text-gray-700">
+                  {open ? '▾' : '▸'}
+                </button>
+              </div>
+              {open && (
+                <NoteLine row={row} editable={editable} saving={saving === row.sales_order} onSave={onSave} />
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function NoteLine({ row, editable, saving, onSave }) {
+  const [note, setNote] = useState(row.note || '')
+  const [ack, setAck] = useState(row.vendor_ack || '')
+  const [ackOn, setAckOn] = useState(row.vendor_ack_on || '')
+  const [expected, setExpected] = useState(row.expected_on || '')
+  const [stock, setStock] = useState(row.stock || 'none')
+  useEffect(() => {
+    setNote(row.note || '')
+    setAck(row.vendor_ack || '')
+    setAckOn(row.vendor_ack_on || '')
+    setExpected(row.expected_on || '')
+    setStock(row.stock || 'none')
+  }, [row.note, row.vendor_ack, row.vendor_ack_on, row.expected_on, row.stock, row.id])
+  if (!editable) {
+    return <p className="truncate px-2 pb-0.5 text-[11px] text-gray-800">{noteText(row) || 'No note'}</p>
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1 px-2 pb-1 text-xs">
+      <select aria-label={`Stock for ${row.sales_order}`} value={stock} disabled={saving} onChange={(event) => { setStock(event.target.value); onSave(row, event.target.value, note) }} className="rounded border border-gray-300 bg-white px-1 py-0.5">
+        <option value="none">Not from stock</option>
+        <option value="partial">Part from stock</option>
+        <option value="full">All from stock</option>
+      </select>
+      <input aria-label={`Note for ${row.sales_order}`} value={note} disabled={saving} onChange={(event) => setNote(event.target.value)} onBlur={() => { if (note !== (row.note || '')) onSave(row, stock, note) }} placeholder="Staff note" className="min-w-[10rem] flex-1 rounded border border-gray-300 px-1 py-0.5" />
+      <input aria-label={`Ack for ${row.sales_order}`} value={ack} disabled={saving} onChange={(event) => setAck(event.target.value)} onBlur={() => { if (ack !== (row.vendor_ack || '')) onSave(row, stock, note, { po_number: row.purchase_order || '', vendor_ack: ack }) }} placeholder="S-ORD117322" className="w-28 rounded border border-gray-300 px-1 py-0.5" />
+      <input aria-label={`Ack date for ${row.sales_order}`} type="date" value={ackOn || ''} disabled={saving} onChange={(event) => { setAckOn(event.target.value); onSave(row, stock, note, { po_number: row.purchase_order || '', vendor_ack_on: event.target.value }) }} className="rounded border border-gray-300 px-1 py-0.5" />
+      <input aria-label={`Expected date for ${row.sales_order}`} type="date" value={expected || ''} disabled={saving} onChange={(event) => { setExpected(event.target.value); onSave(row, stock, note, { po_number: row.purchase_order || '', expected_on: event.target.value }) }} className="rounded border border-gray-300 px-1 py-0.5" />
+      {row.work_description && <span className="text-gray-600">Work description: {row.work_description}</span>}
+    </div>
+  )
 }
 
 function tvMark(row) {

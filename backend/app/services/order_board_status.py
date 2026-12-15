@@ -39,7 +39,7 @@ SEED_FULL_STOCK = (
     "SO-001424",
 )
 
-COLOURS = ("red", "unsent", "blue", "purple", "green")
+COLOURS = ("red", "blue", "purple", "green")
 
 LINKING_NOTE = (
     "A purchase order is tied to a sales order the same way the rest of the portal already does it: "
@@ -62,13 +62,8 @@ SENT_NOTE = (
 LEGEND = (
     {
         "colour": "red",
-        "label": "No purchase order",
-        "detail": "Nothing is ordered, and the order is not marked all from stock. Part from stock still needs a purchase order for the rest.",
-    },
-    {
-        "colour": "unsent",
-        "label": "PO not sent",
-        "detail": "A purchase order exists and is still Draft, with no acknowledgement and no email on file.",
+        "label": "No PO or not sent",
+        "detail": "Nothing is ordered, or a purchase order exists and has not been sent. Part from stock still needs a purchase order for the rest.",
     },
     {
         "colour": "blue",
@@ -352,10 +347,69 @@ def classify_row(
         badges.append("PO sent")
         return "blue", badges
     if has_po:
-        badges.append("PO not sent")
-        return "unsent", badges
+        badges.append("Not sent")
+        return "red", badges
     badges.append("No purchase order")
     return "red", badges
+
+
+def status_label(colour: str, badges: list) -> str:
+    """Short pill text. Not sent and no purchase order are both red."""
+    names = set(badges or [])
+    if "Received" in names:
+        return "Received"
+    if colour == "green":
+        return "Stock"
+    if colour == "purple":
+        return "Shipped"
+    if colour == "blue":
+        return "Sent"
+    if "Not sent" in names or "PO not sent" in names:
+        return "Not sent"
+    return "No PO"
+
+
+def po_expected_date(po: Optional[dict]):
+    """Vendor line expected receipt, else the purchase-order expected receipt date."""
+    if not po:
+        return None
+    found = []
+    for line in _lines(po, "purchaseOrderLines", "lines"):
+        if not _is_quantity_line(line):
+            continue
+        parsed = parse_date(line.get("expectedReceiptDate") or line.get("expected_receipt_date"))
+        if parsed:
+            found.append(parsed)
+    if found:
+        return min(found)
+    return parse_date(po.get("expectedReceiptDate") or po.get("expected_receipt_date"))
+
+
+_ACK_TOKEN = re.compile(r"\bS-?\s*ORD\s*(\d{3,8})\b", re.IGNORECASE)
+
+
+def ack_token(text: str) -> str:
+    """Upwardor acknowledgement written as S-ORD117322 or S-ORD 117322."""
+    match = _ACK_TOKEN.search(text or "")
+    if not match:
+        return ""
+    return f"S-ORD{match.group(1)}"
+
+
+def resolve_ack(override: str, work_description: str, synced_ack: str) -> tuple:
+    """Staff override, then Work Description, then the email or vendor order number."""
+    if (override or "").strip():
+        return override.strip(), "staff"
+    token = ack_token(work_description)
+    if token:
+        return token, "work_description"
+    if (synced_ack or "").strip():
+        source = "email" if ack_token(synced_ack) else "vendor_order_no"
+        return synced_ack.strip(), source
+    short = (work_description or "").strip()
+    if short and len(short) <= 40:
+        return short, "work_description"
+    return "", None
 
 
 def _packing_slip_in(po: Optional[dict], slips: list) -> bool:
@@ -390,8 +444,15 @@ def _ack(order: dict, po: Optional[dict], work_descriptions: dict, so: str) -> t
 
 
 def _sort_key(row: dict) -> tuple:
-    colour = row.get("colour") or "blue"
-    band = 0 if colour == "red" else 1 if colour == "unsent" else 2
+    label = row.get("status_label") or ""
+    if label in {"No PO", "Not sent"}:
+        band = 0
+    elif label == "Sent":
+        band = 1
+    elif label == "Shipped":
+        band = 2
+    else:
+        band = 3
     return (
         band,
         row.get("order_date") or "9999-99-99",
@@ -506,8 +567,15 @@ def build_board(
             )
             if credit and "Credit" not in badges:
                 badges.append("Credit")
-            ack, ack_source = _ack(order, po, work_descriptions, so)
+            work = work_description_on_order(order) or clean_work_description((work_descriptions or {}).get(so))
+            synced_ack = ""
+            if po:
+                synced_ack = str(po.get("vendor_order_no") or po.get("vendorOrderNo") or po.get("vendor_ack") or "").strip()
+            ack, ack_source = resolve_ack("", work, synced_ack)
+            label = status_label(colour, badges)
             po_number = str(po.get("number") or "").strip() if po else ""
+            po_on = parse_date((po or {}).get("orderDate") or (po or {}).get("order_date")) if po else None
+            expected = po_expected_date(po)
             rows.append({
                 "id": f"{so}|{po_number}",
                 "sales_order": so,
@@ -526,6 +594,11 @@ def build_board(
                 "po_sent_source": signal["source"] if po else None,
                 "vendor_ack": ack,
                 "vendor_ack_source": ack_source,
+                "vendor_ack_on": None,
+                "po_date": _iso(po_on),
+                "expected_on": _iso(expected),
+                "status_label": label,
+                "work_description": work,
                 "shipped_status": shipped,
                 "packing_slip": _slip_text(po, slips, shipped),
                 "packing_slip_in": slip_in,
@@ -626,11 +699,13 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
             if credit and "Credit" not in badges:
                 badges.append("Credit")
             po_number = (link or {}).get("po_number") or ""
-            ack = str(order.get("work_description") or "").strip()
-            ack_source = "work_description" if ack else None
-            if not ack and link and link.get("vendor_ack"):
-                ack = str(link.get("vendor_ack"))
-                ack_source = "vendor_order_no"
+            work = str(order.get("work_description") or "").strip()
+            override_ack = str((link or {}).get("ack_override") or order.get("ack_override") or "").strip()
+            synced_ack = str((link or {}).get("vendor_ack") or "").strip()
+            ack, ack_source = resolve_ack(override_ack, work, synced_ack)
+            label = status_label(colour, badges)
+            ack_on = (link or {}).get("ack_on_override") or order.get("ack_on_override") or (link or {}).get("vendor_ack_on")
+            expected = (link or {}).get("expected_override") or order.get("expected_override") or (link or {}).get("expected_on")
             rows.append({
                 "id": f"{so}|{po_number}",
                 "sales_order": so,
@@ -649,7 +724,11 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
                 "po_sent_source": "bc_order_date" if (link or {}).get("po_sent_on") else ("sent_date_unknown" if sent else None),
                 "vendor_ack": ack,
                 "vendor_ack_source": ack_source,
-                "vendor_ack_on": _as_iso((link or {}).get("vendor_ack_on")),
+                "vendor_ack_on": _as_iso(ack_on),
+                "po_date": _as_iso((link or {}).get("po_order_date") or (link or {}).get("po_date")),
+                "expected_on": _as_iso(expected),
+                "status_label": label,
+                "work_description": work,
                 "shipped_status": shipped,
                 "packing_slip": (link or {}).get("packing_slip") or shipped,
                 "packing_slip_in": slip_in,

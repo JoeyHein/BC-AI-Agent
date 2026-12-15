@@ -35,7 +35,9 @@ from app.services.order_board_status import (
     STOCK_VALUES,
     clean_work_description,
     is_credit,
+    ack_token,
     is_upwardor,
+    po_expected_date,
     po_key,
     receipt_status,
     sent_signal,
@@ -58,6 +60,10 @@ SEED_PATH = Path(__file__).resolve().parents[2] / "data" / "order_board_stock_se
 _PO_RE = re.compile(r"\bPO-?\s*(\d{3,8})\b", re.IGNORECASE)
 _ACK_RE = re.compile(r"\bS-?\s*ORD\s*(\d{3,8})\b", re.IGNORECASE)
 _SHIP_RE = re.compile(r"packing\s*slip|pack(?:ing)?\s*list|\bshipped\b|on the truck", re.IGNORECASE)
+_EXPECT_RE = re.compile(
+    r"(?:expected|promised|eta|ready(?:\s+by)?)[^0-9]{0,24}(\d{4}-\d{2}-\d{2})",
+    re.IGNORECASE,
+)
 
 
 def graph_configured() -> bool:
@@ -121,6 +127,10 @@ def scan_messages(messages: list) -> dict:
                 slot["packing_slip_in"] = True
                 slot["packing_slip"] = "Packing slip in"
                 slot["po_sent"] = True
+            expected = _EXPECT_RE.search(blob)
+            if expected and not is_sent and "expected_on" not in slot:
+                slot["expected_on"] = parse_date(expected.group(1))
+                slot["expected_source"] = "vendor"
     return found
 
 
@@ -255,6 +265,10 @@ def _link_facts(po: dict, mail: dict, received_keys: set) -> dict:
         ),
         "vendor_ack": str(po.get("vendor_order_no") or po.get("vendorOrderNo") or "").strip(),
     }
+    expected = po_expected_date(po)
+    if expected:
+        facts["expected_on"] = expected
+        facts["expected_source"] = "po"
     extra = mail.get(key) or {}
     if extra.get("po_sent"):
         facts["po_sent"] = True
@@ -264,6 +278,11 @@ def _link_facts(po: dict, mail: dict, received_keys: set) -> dict:
         facts["vendor_ack"] = extra["vendor_ack"]
         facts["vendor_ack_on"] = extra.get("vendor_ack_on")
         facts["po_sent"] = True
+    elif extra.get("vendor_ack_on") and not facts.get("vendor_ack_on"):
+        facts["vendor_ack_on"] = extra["vendor_ack_on"]
+    if extra.get("expected_on"):
+        facts["expected_on"] = extra["expected_on"]
+        facts["expected_source"] = "vendor"
     if extra.get("packing_slip_in"):
         facts["packing_slip_in"] = True
         facts["packing_slip"] = extra.get("packing_slip") or "Packing slip in"
@@ -284,10 +303,16 @@ def _fill_link(row: OrderBoardPoLink, facts: dict, now: datetime) -> None:
         row.po_sent_on = facts["po_sent_on"]
     if facts.get("email_sent_at") and row.email_sent_at is None:
         row.email_sent_at = facts["email_sent_at"]
-    if facts.get("vendor_ack") and not row.vendor_ack:
+    if facts.get("vendor_ack") and not row.ack_override:
         row.vendor_ack = facts["vendor_ack"]
-    if facts.get("vendor_ack_on") and row.vendor_ack_on is None:
-        row.vendor_ack_on = facts["vendor_ack_on"]
+    if facts.get("vendor_ack_on") and not row.ack_on_override:
+        if row.vendor_ack_on is None or facts.get("vendor_ack"):
+            row.vendor_ack_on = facts["vendor_ack_on"]
+    if not row.expected_override and facts.get("expected_on"):
+        source = facts.get("expected_source") or "po"
+        if source == "vendor" or row.expected_source != "vendor":
+            row.expected_on = facts["expected_on"]
+            row.expected_source = source
     if facts.get("packing_slip_in"):
         row.packing_slip_in = True
         row.packing_slip = facts.get("packing_slip") or row.packing_slip or "Packing slip in"
@@ -389,6 +414,15 @@ def apply_snapshot(
         if current.so_number in seen_sos and (current.so_number, current.po_number) not in wanted:
             db.delete(current)
 
+    for order_row in db.query(OrderBoardOrder).filter(OrderBoardOrder.in_bc.is_(True)).all():
+        token = ack_token(order_row.work_description or "")
+        if not token or order_row.ack_override:
+            continue
+        for link in db.query(OrderBoardPoLink).filter(OrderBoardPoLink.so_number == order_row.so_number).all():
+            if link.ignored or link.ack_override:
+                continue
+            link.vendor_ack = token
+
     db.commit()
     return {
         "sales_orders": len(seen_sos),
@@ -396,6 +430,54 @@ def apply_snapshot(
         "receipts": len(received_keys),
         "mail_purchase_orders": len(mail),
     }
+
+
+def set_staff_fields(
+    db: Session,
+    so_number: str,
+    *,
+    po_number: str = "",
+    vendor_ack: Optional[str] = None,
+    vendor_ack_on=None,
+    expected_on=None,
+    set_ack: bool = False,
+    set_ack_on: bool = False,
+    set_expected: bool = False,
+) -> None:
+    """Staff corrections. Sync never writes these override columns."""
+    so = normalize_so(so_number or "")
+    if not so:
+        raise ValueError("Sales order number is required")
+    po = _po_number(po_number) if po_number else ""
+    ack_on = parse_date(vendor_ack_on) if set_ack_on else None
+    expected = parse_date(expected_on) if set_expected else None
+    if po:
+        row = (
+            db.query(OrderBoardPoLink)
+            .filter(OrderBoardPoLink.so_number == so, OrderBoardPoLink.po_number == po)
+            .one_or_none()
+        )
+        if row is None:
+            row = OrderBoardPoLink(so_number=so, po_number=po, origin="manual")
+            db.add(row)
+        if set_ack:
+            row.ack_override = (vendor_ack or "").strip() or None
+        if set_ack_on:
+            row.ack_on_override = ack_on
+        if set_expected:
+            row.expected_override = expected
+        row.updated_at = datetime.utcnow()
+    else:
+        order = db.query(OrderBoardOrder).filter(OrderBoardOrder.so_number == so).one_or_none()
+        if order is None:
+            raise ValueError("That sales order is not on the board yet")
+        if set_ack:
+            order.ack_override = (vendor_ack or "").strip() or None
+        if set_ack_on:
+            order.ack_on_override = ack_on
+        if set_expected:
+            order.expected_override = expected
+    db.commit()
 
 
 def collect_mail(client, now: datetime) -> tuple:

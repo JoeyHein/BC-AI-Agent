@@ -123,8 +123,9 @@ export function buildSampleBoard() {
         po_status: 'Draft',
         po_sent: false,
         received_status: 'Not received',
-        colour: 'unsent',
-        badges: ['PO not sent'],
+        colour: 'red',
+        badges: ['Not sent'],
+        status_label: 'Not sent',
       })
       continue
     } else if (number === 'SO-001390') {
@@ -134,8 +135,9 @@ export function buildSampleBoard() {
         vendor_number: 'UPW',
         po_status: 'Draft',
         received_status: 'Not received',
-        colour: 'unsent',
-        badges: ['PO not sent'],
+        colour: 'red',
+        badges: ['Not sent'],
+        status_label: 'Not sent',
         upwardor: true,
       })
     } else if (number === 'SO-001395') {
@@ -162,8 +164,9 @@ export function buildSampleBoard() {
         vendor_number: 'UPW',
         po_status: 'Draft',
         received_status: 'Not received',
-        colour: 'unsent',
-        badges: ['PO not sent'],
+        colour: 'red',
+        badges: ['Not sent'],
+        status_label: 'Not sent',
         upwardor: true,
       })
     } else if (offset % 4 === 1) {
@@ -175,18 +178,20 @@ export function buildSampleBoard() {
     rows.push(row)
   }
 
+  for (let i = 0; i < rows.length; i += 1) rows[i] = decorate(rows[i])
+
   rows.sort((a, b) => {
-    const band = (colour) => (colour === 'red' ? 0 : colour === 'unsent' ? 1 : 2)
+    const band = (item) => (item.status_label === 'No PO' || item.status_label === 'Not sent' ? 0 : item.status_label === 'Sent' ? 1 : item.status_label === 'Shipped' ? 2 : 3)
     return (
-      band(a.colour) - band(b.colour)
+      band(a) - band(b)
       || (a.order_date || '').localeCompare(b.order_date || '')
       || a.sales_order.localeCompare(b.sales_order)
       || (a.purchase_order || '').localeCompare(b.purchase_order || '')
     )
   })
 
-  const counts = { red: 0, unsent: 0, blue: 0, purple: 0, green: 0 }
-  rows.forEach((row) => { counts[row.colour] += 1 })
+  const counts = { red: 0, blue: 0, purple: 0, green: 0 }
+  rows.forEach((row) => { counts[row.colour] = (counts[row.colour] || 0) + 1 })
   const seen = new Set()
   let amount = 0
   rows.forEach((row) => {
@@ -207,8 +212,7 @@ export function buildSampleBoard() {
     linking_note: 'One purchase order can cover several sales orders. PO-001136 is on both SO-001421 and SO-001422.',
     sent_note: 'The send date is the purchase order date when Business Central status is Open. A 9 December batch email is not shown as the send date.',
     legend: [
-      { colour: 'red', label: 'No purchase order', detail: 'Nothing is ordered, and the order is not marked all from stock.' },
-      { colour: 'unsent', label: 'PO not sent', detail: 'A purchase order exists and was never sent.' },
+      { colour: 'red', label: 'No PO or not sent', detail: 'Nothing is ordered, or the purchase order has not been sent.' },
       { colour: 'blue', label: 'PO sent', detail: 'Released, or the vendor has acknowledged it.' },
       { colour: 'purple', label: 'Upwardor shipped', detail: 'Upwardor has shipped and the packing slip is in.' },
       { colour: 'green', label: 'Stock or received', detail: 'All from stock, or the purchase order is received.' },
@@ -240,34 +244,55 @@ export function applyStock(board, soNumber, stock, note) {
   return recount({ ...board, rows: sortRows(rows) })
 }
 
+function decorate(row) {
+  const names = new Set(row.badges || [])
+  let label = 'No PO'
+  if (names.has('Received')) label = 'Received'
+  else if (row.colour === 'green') label = 'Stock'
+  else if (row.colour === 'purple') label = 'Shipped'
+  else if (row.colour === 'blue') label = 'Sent'
+  else if (names.has('Not sent') || names.has('PO not sent') || row.colour === 'unsent') label = 'Not sent'
+  const colour = row.colour === 'unsent' ? 'red' : row.colour
+  const poDate = row.purchase_order ? (row.po_date || row.po_sent_on || row.order_date) : null
+  return {
+    ...row,
+    colour,
+    status_label: label,
+    po_date: poDate,
+    expected_on: row.expected_on || (row.purchase_order ? row.requested_date : null),
+    vendor_ack_on: row.vendor_ack_on || (row.vendor_ack ? row.order_date : null),
+    work_description: row.work_description || row.vendor_ack || '',
+  }
+}
+
 function recolour(row) {
   const badges = []
   if (row.stock === 'partial') badges.push('Part from stock')
   const credit = row.credit ? ['Credit'] : []
   if (row.stock === 'full') {
     const extra = row.purchase_order && !row.po_sent && row.received_status !== 'Received' ? ['PO not sent'] : []
-    return { ...row, colour: 'green', badges: ['All from stock', ...extra, ...credit] }
+    return decorate({ ...row, colour: 'green', badges: ['All from stock', ...extra, ...credit] })
   }
   if (row.purchase_order && row.received_status === 'Received') {
-    return { ...row, colour: 'green', badges: [...badges, 'Received', ...credit] }
+    return decorate({ ...row, colour: 'green', badges: [...badges, 'Received', ...credit] })
   }
   if (row.purchase_order && row.po_sent && row.upwardor && row.packing_slip_in) {
-    return { ...row, colour: 'purple', badges: [...badges, 'Upwardor shipped', ...credit] }
+    return decorate({ ...row, colour: 'purple', badges: [...badges, 'Upwardor shipped', ...credit] })
   }
   if (row.purchase_order && row.po_sent) {
-    return { ...row, colour: 'blue', badges: [...badges, 'PO sent', ...credit] }
+    return decorate({ ...row, colour: 'blue', badges: [...badges, 'PO sent', ...credit] })
   }
   if (row.purchase_order) {
-    return { ...row, colour: 'unsent', badges: [...badges, 'PO not sent', ...credit] }
+    return decorate({ ...row, colour: 'red', badges: [...badges, 'Not sent', ...credit] })
   }
-  return { ...row, colour: 'red', badges: [...badges, 'No purchase order', ...credit] }
+    return decorate({ ...row, colour: 'red', badges: [...badges, 'No purchase order', ...credit] })
 }
 
 function sortRows(rows) {
   return [...rows].sort((a, b) => {
-    const band = (colour) => (colour === 'red' ? 0 : colour === 'unsent' ? 1 : 2)
+    const band = (item) => (item.status_label === 'No PO' || item.status_label === 'Not sent' ? 0 : item.status_label === 'Sent' ? 1 : item.status_label === 'Shipped' ? 2 : 3)
     return (
-      band(a.colour) - band(b.colour)
+      band(a) - band(b)
       || (a.order_date || '').localeCompare(b.order_date || '')
       || a.sales_order.localeCompare(b.sales_order)
       || (a.purchase_order || '').localeCompare(b.purchase_order || '')
@@ -276,7 +301,7 @@ function sortRows(rows) {
 }
 
 function recount(board) {
-  const counts = { red: 0, unsent: 0, blue: 0, purple: 0, green: 0 }
+  const counts = { red: 0, blue: 0, purple: 0, green: 0 }
   const seen = new Set()
   board.rows.forEach((row) => {
     counts[row.colour] = (counts[row.colour] || 0) + 1

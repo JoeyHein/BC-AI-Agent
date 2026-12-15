@@ -196,6 +196,63 @@ class TestMailAndSync:
         assert link.po_sent_on.isoformat() == "2026-08-01"
         assert link.email_sent_at == datetime(2026, 12, 9, 15, 0)
 
+    def test_expected_date_and_staff_ack_survive_the_next_sync(self, db):
+        from app.services.order_board_sync import set_staff_fields
+        purchase = _po(status="Open")
+        purchase["expectedReceiptDate"] = "2026-12-20"
+        purchase["purchaseOrderLines"][0]["expectedReceiptDate"] = "2026-12-18"
+        apply_snapshot(
+            db,
+            [_so()],
+            [purchase],
+            [],
+            {"SO-001410": "S-ORD117322"},
+            [{
+                "folder": "inbox",
+                "subject": "PO-001136",
+                "bodyPreview": "Expected 2026-12-22",
+                "receivedDateTime": "2026-12-11T09:00:00Z",
+                "from_address": "mpadda@upwardor.com",
+            }],
+            now=NOW,
+        )
+        link = db.query(OrderBoardPoLink).one()
+        assert link.vendor_ack == "S-ORD117322"
+        assert link.expected_on.isoformat() == "2026-12-22"
+        assert link.expected_source == "vendor"
+        set_staff_fields(
+            db,
+            "SO-001410",
+            po_number="PO-001136",
+            vendor_ack="S-ORD999999",
+            vendor_ack_on="2026-12-01",
+            expected_on="2027-01-15",
+            set_ack=True,
+            set_ack_on=True,
+            set_expected=True,
+        )
+        apply_snapshot(
+            db,
+            [_so()],
+            [purchase],
+            [],
+            {"SO-001410": "S-ORD117322"},
+            [],
+            now=NOW,
+        )
+        link = db.query(OrderBoardPoLink).one()
+        assert link.ack_override == "S-ORD999999"
+        assert link.ack_on_override.isoformat() == "2026-12-01"
+        assert link.expected_override.isoformat() == "2027-01-15"
+        board = assemble(db, now=NOW)
+        row = board["rows"][0]
+        assert row["vendor_ack"] == "S-ORD999999"
+        assert row["vendor_ack_source"] == "staff"
+        assert row["vendor_ack_on"] == "2026-12-01"
+        assert row["expected_on"] == "2027-01-15"
+        assert row["po_date"] == "2026-08-01"
+        assert row["status_label"] == "Sent"
+
     def test_failed_sync_keeps_the_stored_board_and_is_stale(self, db):
         apply_snapshot(db, [_so()], [], [], {}, [], now=NOW)
         assert db.query(OrderBoardOrder).count() == 1

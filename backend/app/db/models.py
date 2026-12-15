@@ -3282,6 +3282,9 @@ class OrderBoardOrder(Base):
     shipped_status = Column(String(40), nullable=False, default="Not shipped")
     credit = Column(Boolean, nullable=False, default=False)
     work_description = Column(String(200), nullable=True)
+    ack_override = Column(String(80), nullable=True)
+    ack_on_override = Column(Date, nullable=True)
+    expected_override = Column(Date, nullable=True)
     synced_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
     def __repr__(self):
@@ -3315,6 +3318,11 @@ class OrderBoardPoLink(Base):
     email_sent_at = Column(DateTime, nullable=True)
     vendor_ack = Column(String(80), nullable=True)
     vendor_ack_on = Column(Date, nullable=True)
+    ack_override = Column(String(80), nullable=True)
+    ack_on_override = Column(Date, nullable=True)
+    expected_on = Column(Date, nullable=True)
+    expected_source = Column(String(20), nullable=True)
+    expected_override = Column(Date, nullable=True)
     packing_slip = Column(String(120), nullable=True)
     packing_slip_in = Column(Boolean, nullable=False, default=False)
     received_status = Column(String(40), nullable=False, default="Not received")

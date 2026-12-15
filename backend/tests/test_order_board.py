@@ -279,7 +279,9 @@ class TestLinkingAndRows:
         assert board["row_count"] == 2
         assert board["counts_match"] is True
         colours = {row["purchase_order"]: row["colour"] for row in board["rows"]}
-        assert colours == {"PO-001200": "blue", "PO-001201": "unsent"}
+        assert colours == {"PO-001200": "blue", "PO-001201": "red"}
+        labels = {row["purchase_order"]: row["status_label"] for row in board["rows"]}
+        assert labels["PO-001201"] == "Not sent"
 
     def test_special_order_field_and_sales_order_id_link(self):
         order = _so("SO-001440")
@@ -314,7 +316,8 @@ class TestLinkingAndRows:
             }])],
             extra_po_by_so={"SO-001450": ["PO-001450"]},
         )
-        assert _by_so(board, "SO-001450")["colour"] == "unsent"
+        assert _by_so(board, "SO-001450")["colour"] == "red"
+        assert _by_so(board, "SO-001450")["status_label"] == "Not sent"
 
     def test_cancelled_purchase_order_does_not_count_as_linked(self):
         board = build_board(
@@ -342,7 +345,7 @@ class TestLinkingAndRows:
             work_descriptions={"SO-1461": "ignored unless that order exists"},
         )
         row = _by_so(board, "SO-001460")
-        assert row["vendor_ack"] == "S-ORD 44120"
+        assert row["vendor_ack"] == "S-ORD44120"
         assert row["vendor_ack_source"] == "work_description"
 
         fallback = build_board(
@@ -407,9 +410,10 @@ class TestSentDateAndColour:
             )],
         )
         row = _by_so(board, "SO-001472")
-        assert row["colour"] == "unsent"
+        assert row["colour"] == "red"
+        assert row["status_label"] == "Not sent"
         assert row["po_sent"] is False
-        assert "PO not sent" in row["badges"]
+        assert "Not sent" in row["badges"]
 
     def test_upwardor_shipped_with_a_packing_slip_is_purple(self):
         board = build_board(
@@ -544,7 +548,7 @@ class TestWallLayout:
         assert "SO-001375" in tv["finished_sales_orders"]
         assert "SO-001400" not in tv["finished_sales_orders"]
         assert any(row["sales_order"] == "SO-001410" and row["colour"] == "red" for row in tv["problems"])
-        assert any(row["sales_order"] == "SO-001400" and row["colour"] == "unsent" for row in tv["problems"])
+        assert any(row["sales_order"] == "SO-001400" and row["status_label"] == "Not sent" for row in tv["problems"])
         assert any(row["sales_order"] == "SO-001421" for row in tv["moving"])
         assert all(row["colour"] != "green" for row in tv["problems"] + tv["moving"])
         shown = {row["sales_order"] for row in tv["problems"] + tv["moving"]}
