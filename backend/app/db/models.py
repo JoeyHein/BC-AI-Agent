@@ -3358,6 +3358,20 @@ class OrderBoardPoNote(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
+class OrderBoardIgnoredPo(Base):
+    """A purchase order that must not appear on any sales order.
+
+    Staff import this list. Sync reads it and does not link the purchase
+    order from purchase-order text, Your Reference, or Work Description.
+    """
+
+    __tablename__ = "order_board_ignored_pos"
+
+    id = Column(Integer, primary_key=True, index=True)
+    po_number = Column(String(40), nullable=False, unique=True, index=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class OrderBoardSyncRun(Base):
     """One order-board sync. Success and failure are both kept."""
 

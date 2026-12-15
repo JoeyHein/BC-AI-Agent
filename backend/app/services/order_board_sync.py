@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.models import (
+    OrderBoardIgnoredPo,
     OrderBoardOrder,
     OrderBoardOverride,
     OrderBoardPoLink,
@@ -262,7 +263,7 @@ def _is_excel_payload(payload: dict) -> bool:
     if isinstance(payload.get("orders"), dict):
         return False
     present = {
-        key for key in ("stock", "links", "ignore_pos", "po_status", "so_status")
+        key for key in ("stock", "links", "ignore_pos", "po_status", "so_status", "ignored_pos_global")
         if payload.get(key)
     }
     return bool(present)
@@ -327,8 +328,14 @@ def import_overrides(db: Session, payload: dict, *, overwrite: bool = False) -> 
             _manual_link(db, so, po, link.get("vendor_name") or "", link.get("vendor_number") or "")
             links += 1
     noted = _store_po_notes(db, po_notes)
+    hidden = None
+    if "ignored_pos_global" in payload:
+        hidden = _store_global_ignored(db, payload.get("ignored_pos_global") or [])
     db.commit()
-    return {"added": added, "kept": kept, "manual_links": links, "po_notes": noted}
+    result = {"added": added, "kept": kept, "manual_links": links, "po_notes": noted}
+    if hidden is not None:
+        result["ignored_pos_global"] = hidden
+    return result
 
 
 def load_seed_file(db: Session) -> dict:
@@ -340,6 +347,33 @@ def load_seed_file(db: Session) -> dict:
     result = import_overrides(db, payload, overwrite=False)
     result["source"] = str(SEED_PATH.name)
     return result
+
+
+def _store_global_ignored(db: Session, numbers) -> int:
+    """Replace the purchase orders that must not show on any sales order."""
+    wanted = []
+    seen = set()
+    for raw in numbers or []:
+        po = _po_number(str(raw))
+        if not po or po in seen:
+            continue
+        seen.add(po)
+        wanted.append(po)
+    existing = {row.po_number: row for row in db.query(OrderBoardIgnoredPo).all()}
+    for po in wanted:
+        if po not in existing:
+            db.add(OrderBoardIgnoredPo(po_number=po))
+    for po, row in existing.items():
+        if po not in seen:
+            db.delete(row)
+    for link in db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number.in_(wanted or [""])).all():
+        link.ignored = True
+        link.updated_at = datetime.utcnow()
+    return len(wanted)
+
+
+def _global_ignored(db: Session) -> set:
+    return {row.po_number for row in db.query(OrderBoardIgnoredPo).all()}
 
 
 def _po_note_text(body: dict) -> str:
@@ -437,6 +471,8 @@ def _manual_link(db: Session, so: str, po: str, vendor_name: str, vendor_number:
         if vendor_number:
             row.vendor_number = vendor_number
             row.upwardor = is_upwardor(vendor_number, vendor_name or row.vendor_name)
+    if po in _global_ignored(db):
+        row.ignored = True
     row.updated_at = datetime.utcnow()
     return row
 
@@ -563,6 +599,7 @@ def apply_snapshot(
     """Upsert the stored board. Manual overrides survive a second run."""
     now = now or datetime.utcnow()
     load_seed_file(db)
+    blocked = _global_ignored(db)
     cards_by_key = merge_purchase_order_cards(purchase_orders, purchase_order_cards)
     mail = scan_messages(messages or [])
     work = {
@@ -623,7 +660,7 @@ def apply_snapshot(
             continue
         facts = _link_facts(po, mail, received_keys)
         po_number = facts["po_number"]
-        if not po_number:
+        if not po_number or po_number in blocked:
             continue
         for so in so_numbers_on_purchase_order(po, id_to_so):
             if so not in seen_sos:
@@ -652,7 +689,7 @@ def apply_snapshot(
         text = order_row.work_description or ""
         entries = work_description_links(text)
         for po_number, ack, vendor_hint in entries:
-            if order_row.so_number not in seen_sos:
+            if order_row.so_number not in seen_sos or po_number in blocked:
                 continue
             wanted.add((order_row.so_number, po_number))
             current = (
@@ -714,6 +751,12 @@ def apply_snapshot(
         saved = db.query(OrderBoardPoNote).filter(OrderBoardPoNote.po_number == current.po_number).one_or_none()
         if saved is not None:
             _apply_po_note(current, saved)
+
+    if blocked:
+        for current in db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number.in_(blocked)).all():
+            if not current.ignored:
+                current.ignored = True
+                current.updated_at = now
 
     for current in db.query(OrderBoardPoLink).all():
         if current.origin != "sync" or current.ignored:

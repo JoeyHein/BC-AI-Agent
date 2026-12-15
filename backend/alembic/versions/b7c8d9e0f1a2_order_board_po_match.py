@@ -49,9 +49,26 @@ def upgrade() -> None:
     )
     op.create_index("ix_order_board_po_notes_id", "order_board_po_notes", ["id"])
     op.create_index("ix_order_board_po_notes_po_number", "order_board_po_notes", ["po_number"], unique=True)
+    op.create_table(
+        "order_board_ignored_pos",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("po_number", sa.String(length=40), nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index("ix_order_board_ignored_pos_id", "order_board_ignored_pos", ["id"])
+    op.create_index(
+        "ix_order_board_ignored_pos_po_number",
+        "order_board_ignored_pos",
+        ["po_number"],
+        unique=True,
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("ix_order_board_ignored_pos_po_number", table_name="order_board_ignored_pos")
+    op.drop_index("ix_order_board_ignored_pos_id", table_name="order_board_ignored_pos")
+    op.drop_table("order_board_ignored_pos")
     op.drop_index("ix_order_board_po_notes_po_number", table_name="order_board_po_notes")
     op.drop_index("ix_order_board_po_notes_id", table_name="order_board_po_notes")
     op.drop_table("order_board_po_notes")

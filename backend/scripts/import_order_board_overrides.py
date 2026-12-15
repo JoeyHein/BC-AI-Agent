@@ -34,6 +34,7 @@ def main() -> int:
     print(f"stock {len(payload.get('stock') or {})}")
     print(f"links {sum(len(v) for v in (payload.get('links') or {}).values())}")
     print(f"ignore_pos {sum(len(v) for v in (payload.get('ignore_pos') or {}).values())}")
+    print(f"ignored_pos_global {len(payload.get('ignored_pos_global') or [])}")
     print(f"po_status {len(payload.get('po_status') or {})}")
     print(f"so_status {len(payload.get('so_status') or {})}")
     if not args.apply:

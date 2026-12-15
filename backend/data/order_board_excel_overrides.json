@@ -31,6 +31,18 @@
   ],
   "SO-001445": [
    "PO-001157"
+  ],
+  "SO-001376": [
+   "PO-001060"
+  ],
+  "SO-001419": [
+   "PO-001060"
+  ],
+  "SO-001428": [
+   "PO-001060"
+  ],
+  "SO-001449": [
+   "PO-001060"
   ]
  },
  "ignore_pos": {
@@ -45,6 +57,12 @@
   ],
   "SO-001429": [
    "PO-001163"
+  ],
+  "SO-001187": [
+   "PO-000885"
+  ],
+  "SO-001394": [
+   "PO-001143"
   ]
  },
  "po_status": {
@@ -82,7 +100,7 @@
   },
   "PO-001172": {
    "sent_date": "2026-12-15T10:07:00",
-   "note": "rest from stock"
+   "note": "rest from stock; .393x6 outer springs from stock - PO-001155 not needed (Joey Dec 15)"
   },
   "PO-001160": {
    "sent_date": "2026-12-11T12:14:00",
@@ -91,6 +109,9 @@
   "PO-001157": {
    "sent_date": "2026-12-11T10:08:00",
    "note": "Hanover Doors PO 47221 door package (built from SO-001445; PO lines mirror the SO). Emailed to Upwardor Dec 11; ack S-ORD117342 Dec 14; safety bottoms added Dec 14"
+  },
+  "PO-001060": {
+   "note": "Upwardor bulk panels for SO-001376, SO-001419, SO-001428, SO-001449 (Joey Dec 15); ack S-ORD117317"
   }
  },
  "so_status": {
@@ -134,5 +155,11 @@
    "status": "From Cancelled Order",
    "note": "From cancelled-order material, no PO needed"
   }
- }
+ },
+ "ignored_pos_global": [
+  "PO-001099",
+  "PO-001155",
+  "PO-000885",
+  "PO-001143"
+ ]
 }

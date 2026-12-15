@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.db.models import (
+    OrderBoardIgnoredPo,
     OrderBoardOrder,
     OrderBoardOverride,
     OrderBoardPoLink,
@@ -81,6 +82,7 @@ def db():
         OrderBoardOverride.__table__,
         OrderBoardPoLink.__table__,
         OrderBoardPoNote.__table__,
+        OrderBoardIgnoredPo.__table__,
         OrderBoardSyncRun.__table__,
     ):
         table.create(engine)
@@ -443,6 +445,36 @@ class TestPurchaseOrderMatching:
         assert set(payload["so_status"]) <= sos
         assert set(payload["links"]) <= sos
         assert set(payload["ignore_pos"]) <= sos
+        panels = {
+            row.so_number
+            for row in db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001060").all()
+        }
+        assert panels == {"SO-001376", "SO-001419", "SO-001428", "SO-001449"}
+        springs = db.query(OrderBoardPoNote).filter(OrderBoardPoNote.po_number == "PO-001172").one()
+        assert "springs from stock" in springs.note
+        hidden = {row.po_number for row in db.query(OrderBoardIgnoredPo).all()}
+        assert hidden == {"PO-001099", "PO-001155", "PO-000885", "PO-001143"}
+        assert result["ignored_pos_global"] == 4
+
+    def test_a_globally_ignored_purchase_order_is_not_linked_from_any_source(self, db):
+        import_overrides(db, {"ignored_pos_global": ["PO-001099"]})
+        purchase = _po("PO-001099", description="Built from SO-001376")
+        purchase["yourReference"] = "SO-001376"
+        apply_snapshot(
+            db,
+            [_so("SO-001376")],
+            [purchase, _po("PO-001136")],
+            [],
+            {"SO-001376": "PO-001099 (Upwardor) Ack: S-ORD117317 | PO-001136 (Upwardor) Ack: S-ORD1"},
+            [],
+            now=NOW,
+        )
+        board = assemble(db, now=NOW)
+        shown = {row["purchase_order"] for row in board["rows"]}
+        assert "PO-001099" not in shown
+        assert "PO-001136" in shown
+        stored = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001099").all()
+        assert stored == [] or all(row.ignored for row in stored)
 
     def test_order_board_scope_can_import_and_is_not_on_the_automation_preset(self):
         from app.services.staff_service_keys_service import AUTOMATION_SCOPES, route_allowed
