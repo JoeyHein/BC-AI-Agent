@@ -889,6 +889,54 @@ class TestOrderBoardApi:
         assert kept["stock"] == "partial"
         assert kept["note"] == "All in stock except the tracks"
 
+    def test_patch_can_unignore_a_link_unless_it_is_hidden_globally(self, client):
+        from datetime import datetime
+        db = client.session_factory()
+        try:
+            db.add(OrderBoardOrder(
+                so_number="SO-001394",
+                in_bc=True,
+                shipped_status="Not shipped",
+                credit=False,
+                synced_at=datetime(2026, 12, 15, 18, 0),
+            ))
+            db.add(OrderBoardPoLink(
+                so_number="SO-001394",
+                po_number="PO-001143",
+                origin="manual",
+                ignored=True,
+            ))
+            db.add(OrderBoardIgnoredPo(po_number="PO-000885"))
+            db.commit()
+        finally:
+            db.close()
+        admin = _token_for(client, "joey@opendc.ca")
+        blocked = client.patch(
+            "/api/order-board/orders/SO-001394",
+            headers=_auth(admin),
+            json={"stock": "full", "note": "should not save", "unignore_po": "PO-000885"},
+        )
+        assert blocked.status_code == 400
+        assert blocked.json()["detail"] == "That purchase order is hidden on every sales order"
+        shown = client.patch(
+            "/api/order-board/orders/SO-001394",
+            headers=_auth(admin),
+            json={"stock": "none", "note": "", "unignore_po": "PO-001143"},
+        )
+        assert shown.status_code == 200, shown.text
+        row = next(item for item in shown.json()["board"]["rows"] if item["sales_order"] == "SO-001394")
+        assert row["purchase_order"] == "PO-001143"
+        assert row["stock"] == "none"
+        db = client.session_factory()
+        try:
+            link = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001143").one()
+            assert link.ignored is False
+            mark = db.query(OrderBoardOverride).filter(OrderBoardOverride.so_number == "SO-001394").one()
+            assert mark.stock == "none"
+            assert mark.note == ""
+        finally:
+            db.close()
+
     def test_revoke_helper_is_idempotent(self, client):
         db = client.session_factory()
         try:

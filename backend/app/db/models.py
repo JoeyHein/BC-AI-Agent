@@ -3295,8 +3295,9 @@ class OrderBoardPoLink(Base):
     """One sales-order to purchase-order link, including mail evidence.
 
     ``origin`` is sync or manual. ``ignored`` is a staff choice. A sync
-    never deletes a manual link, never clears ``ignored``, and never
-    turns an ignored link back on.
+    never deletes a manual link and never clears ``ignored``. Import
+    and PATCH can clear it when staff name that purchase order again
+    and it is not on the global hide list.
     """
 
     __tablename__ = "order_board_po_links"

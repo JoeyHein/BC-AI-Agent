@@ -42,6 +42,7 @@ class OverrideIn(BaseModel):
     link_po: str | None = None
     link_vendor: str | None = None
     ignore_po: str | None = None
+    unignore_po: str | None = None
     po_number: str | None = None
     vendor_ack: str | None = None
     vendor_ack_on: str | None = None
@@ -174,6 +175,8 @@ def update_order_override(
 ):
     """Mark all-from-stock, part-from-stock, or clear it, and save a note.
 
+    ``unignore_po`` clears a previous ignore on that purchase order.
+    A purchase order still on the global hide list stays hidden.
     Stored in the portal database only.
     """
     if not has_permission(current_user, "sales_orders.edit"):
@@ -182,6 +185,22 @@ def update_order_override(
             detail="You do not have permission to do that",
         )
     try:
+        from app.services.order_board_sync import (
+            _global_ignored,
+            _manual_link,
+            _po_number,
+            _set_ignored,
+            normalize_so as _norm,
+        )
+        so = _norm(so_number)
+        unignore = _po_number(body.unignore_po) if body.unignore_po else ""
+        ignore = _po_number(body.ignore_po) if body.ignore_po else ""
+        if body.unignore_po and not unignore:
+            raise ValueError("Purchase order number is required")
+        if body.ignore_po and not ignore:
+            raise ValueError("Purchase order number is required")
+        if unignore and unignore != ignore and unignore in _global_ignored(db):
+            raise ValueError("That purchase order is hidden on every sales order")
         row = save_override(
             db,
             so_number,
@@ -189,19 +208,16 @@ def update_order_override(
             note=body.note,
             user_id=current_user.id,
         )
-        if body.link_po or body.ignore_po:
-            from app.services.order_board_sync import _manual_link, _po_number, _set_ignored, normalize_so as _norm
-            so = _norm(so_number)
+        if body.link_po or ignore or unignore:
             if body.link_po:
                 po = _po_number(body.link_po)
                 if not po:
                     raise ValueError("Purchase order number is required")
                 _manual_link(db, so, po, body.link_vendor or "", "")
-            if body.ignore_po:
-                po = _po_number(body.ignore_po)
-                if not po:
-                    raise ValueError("Purchase order number is required")
-                _set_ignored(db, so, po, True)
+            if ignore:
+                _set_ignored(db, so, ignore, True)
+            if unignore and unignore != ignore:
+                _set_ignored(db, so, unignore, False)
             db.commit()
         fields = body.model_fields_set
         if {"vendor_ack", "vendor_ack_on", "expected_on"} & fields:
@@ -251,7 +267,9 @@ def order_board_import(
 ):
     """Import stock marks, notes, manual links, and ignored purchase orders.
 
-    Existing marks are kept unless overwrite is true.
+    Existing marks are kept unless overwrite is true. A purchase order
+    named in ``links`` is shown again unless it is still hidden globally
+    or listed in that order's ``ignore_pos``.
     """
     from app.services.order_board_sync import import_overrides
     if not has_permission(_current_user, "sales_orders.edit"):
