@@ -1,0 +1,138 @@
+{
+ "_comment": "Joey's manual board overrides (Dec 15, 2026). Read by build_tracker.py on every refresh. BC is not changed.",
+ "stock": {
+  "SO-001375": "Pulling from stock (Joey)",
+  "SO-001381": "Pulling from stock (Joey)",
+  "SO-001407": "Pulling from stock (Joey)",
+  "SO-001416": "From stock, already sold (Joey)",
+  "SO-001424": "From stock (Joey)",
+  "SO-001442": "Pulled from stock, waiting on stock panels to arrive",
+  "SO-001443": "Pulled from stock (PO-001162 being deleted in BC)",
+  "SO-001365": "From stock, already shipped"
+ },
+ "links": {
+  "SO-001241": [
+   "PO-000978"
+  ],
+  "SO-001343": [
+   "PO-001027"
+  ],
+  "SO-001409": [
+   "PO-001107"
+  ],
+  "SO-001410": [
+   "PO-001142"
+  ],
+  "SO-001390": [
+   "PO-001105"
+  ],
+  "SO-001450": [
+   "PO-001172"
+  ],
+  "SO-001445": [
+   "PO-001157"
+  ]
+ },
+ "ignore_pos": {
+  "SO-001442": [
+   "PO-001161"
+  ],
+  "SO-001443": [
+   "PO-001162"
+  ],
+  "SO-001436": [
+   "PO-001151"
+  ],
+  "SO-001429": [
+   "PO-001163"
+  ]
+ },
+ "po_status": {
+  "PO-001031": {
+   "sent": true,
+   "note": "Ready for pickup at Janus, asking Upwardor's Friday truck to grab it",
+   "sent_date": "2026-10-08"
+  },
+  "PO-001059": {
+   "sent": true,
+   "ack": "Acknowledged by Cardinal",
+   "colour": "purple",
+   "status": "Ready / Pickup Booked",
+   "note": "Placed and acknowledged by Cardinal (Joey); Cardinal ready Dec 8, UPS pickup booked Dec 8"
+  },
+  "PO-001066": {
+   "sent": true,
+   "note": "Ready for pickup at Upwardor; waiting on written PO from GNB"
+  },
+  "PO-001027": {
+   "sent_date": "2026-10-07",
+   "note": "Glenmore: ready for pickup Dec 8"
+  },
+  "PO-001107": {
+   "colour": "purple",
+   "status": "Shipped (on the road)",
+   "note": "Weatherstripping on the road from Elton (Joey)"
+  },
+  "PO-001142": {
+   "note": "Tracks for SO-001410 (7 x TR02-STDBM-0812); rest of SO from stock"
+  },
+  "PO-001105": {
+   "sent_date": "2026-11-17T10:59:00",
+   "note": "Janus (Michelle) Q-77620, 10x10 Model 522 fire door; ASTA 6-week lead from Nov 20"
+  },
+  "PO-001172": {
+   "sent_date": "2026-12-15T10:07:00",
+   "note": "rest from stock"
+  },
+  "PO-001160": {
+   "sent_date": "2026-12-11T12:14:00",
+   "note": "Sent to Ultralight Dec 11 (Joey: \"needs receiving in BC\" - BC receipt P-RCPT001987 was posted Dec 15)"
+  },
+  "PO-001157": {
+   "sent_date": "2026-12-11T10:08:00",
+   "note": "Hanover Doors PO 47221 door package (built from SO-001445; PO lines mirror the SO). Emailed to Upwardor Dec 11; ack S-ORD117342 Dec 14; safety bottoms added Dec 14"
+  }
+ },
+ "so_status": {
+  "SO-001365": {
+   "colour": "green",
+   "status": "Pulled from Stock",
+   "note": "Shipped, needs invoicing"
+  },
+  "SO-001376": {
+   "colour": "blue",
+   "status": "Waiting on Upwardor",
+   "note": "Waiting on Upwardor bulk panels"
+  },
+  "SO-001419": {
+   "colour": "blue",
+   "status": "Waiting on Upwardor",
+   "note": "Waiting on Upwardor bulk panels"
+  },
+  "SO-001428": {
+   "colour": "blue",
+   "status": "Waiting on Upwardor",
+   "note": "Waiting on Upwardor bulk panels"
+  },
+  "SO-001449": {
+   "colour": "blue",
+   "status": "Waiting on Upwardor",
+   "note": "Waiting on Upwardor bulk panels"
+  },
+  "SO-001437": {
+   "colour": "red",
+   "status": "Needs PO",
+   "note": "Send PO to Guardian"
+  },
+  "SO-001444": {
+   "colour": "red",
+   "status": "Needs PO",
+   "note": "Send PO to Guardian"
+  },
+  "SO-001436": {
+   "colour": "green",
+   "status": "From Cancelled Order",
+   "note": "From cancelled-order material, no PO needed"
+  }
+ }
+}

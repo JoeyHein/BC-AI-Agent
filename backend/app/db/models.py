@@ -3281,7 +3281,7 @@ class OrderBoardOrder(Base):
     promised_date = Column(Date, nullable=True)
     shipped_status = Column(String(40), nullable=False, default="Not shipped")
     credit = Column(Boolean, nullable=False, default=False)
-    work_description = Column(String(200), nullable=True)
+    work_description = Column(Text, nullable=True)
     ack_override = Column(String(80), nullable=True)
     ack_on_override = Column(Date, nullable=True)
     expected_override = Column(Date, nullable=True)
@@ -3315,7 +3315,12 @@ class OrderBoardPoLink(Base):
     po_order_date = Column(Date, nullable=True)
     po_sent = Column(Boolean, nullable=False, default=False)
     po_sent_on = Column(Date, nullable=True)
+    # Staff sent date from the Excel board. Sync does not replace it.
+    sent_on_locked = Column(Boolean, nullable=False, default=False)
     email_sent_at = Column(DateTime, nullable=True)
+    # When the Sent Items search for this PO last ran. Stops a repeat every sync.
+    sent_search_at = Column(DateTime, nullable=True)
+    note = Column(Text, nullable=True)
     vendor_ack = Column(String(80), nullable=True)
     vendor_ack_on = Column(Date, nullable=True)
     ack_override = Column(String(80), nullable=True)
@@ -3331,6 +3336,26 @@ class OrderBoardPoLink(Base):
 
     def __repr__(self):
         return f"<OrderBoardPoLink({self.so_number} {self.po_number} {self.origin})>"
+
+
+class OrderBoardPoNote(Base):
+    """Excel note for a purchase order, even before a sales-order link exists.
+
+    Sync copies these onto a link and does not clear them. ``sent_on`` is a
+    staff date. ``ack`` is stored as the link's acknowledgement override.
+    """
+
+    __tablename__ = "order_board_po_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    po_number = Column(String(40), nullable=False, unique=True, index=True)
+    note = Column(Text, nullable=True)
+    sent = Column(Boolean, nullable=False, default=False)
+    sent_on = Column(Date, nullable=True)
+    ack = Column(String(120), nullable=True)
+    colour = Column(String(20), nullable=True)
+    status = Column(String(80), nullable=True)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class OrderBoardSyncRun(Base):

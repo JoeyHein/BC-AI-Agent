@@ -27,6 +27,7 @@ from app.db.models import (
     OrderBoardOrder,
     OrderBoardOverride,
     OrderBoardPoLink,
+    OrderBoardPoNote,
     OrderBoardSyncRun,
 )
 from app.services.late_orders import normalize_so, parse_date
@@ -64,6 +65,12 @@ _EXPECT_RE = re.compile(
     r"(?:expected|promised|eta|ready(?:\s+by)?)[^0-9]{0,24}(\d{4}-\d{2}-\d{2})",
     re.IGNORECASE,
 )
+# "PO-001146 (Upwardor) Ack: S-ORD117322" and a bare PO-001146.
+_WD_ENTRY_RE = re.compile(
+    r"(PO-\d+)\s*\(([^)]*)\)\s*Ack:\s*([^|\r\n]+)",
+    re.IGNORECASE,
+)
+_WD_BARE_RE = re.compile(r"\b(PO-\d+)\b", re.IGNORECASE)
 
 
 def graph_configured() -> bool:
@@ -103,6 +110,8 @@ def scan_messages(messages: list) -> dict:
         if isinstance(message.get("body"), dict):
             body = str(message["body"].get("content") or "")
         blob = f"{subject}\n{body}"
+        if _self_addressed(message):
+            continue
         sent_at = _iso_dt(message.get("sentDateTime") or message.get("receivedDateTime"))
         sender = str(
             ((message.get("from") or {}).get("emailAddress") or {}).get("address")
@@ -141,13 +150,140 @@ def _po_number(raw: str) -> str:
     return f"PO-{int(key):06d}"
 
 
+def _addresses(message: dict) -> tuple:
+    sender = str(
+        ((message.get("from") or {}).get("emailAddress") or {}).get("address")
+        or message.get("from_address")
+        or ""
+    ).lower()
+    recipients = []
+    for item in message.get("toRecipients") or []:
+        if isinstance(item, str):
+            recipients.append(item.lower())
+            continue
+        address = ((item.get("emailAddress") or {}).get("address") or "")
+        if address:
+            recipients.append(address.lower())
+    for key in ("to_addresses", "to"):
+        raw = message.get(key)
+        if isinstance(raw, str) and raw:
+            recipients.append(raw.lower())
+        elif isinstance(raw, list):
+            recipients.extend(str(item).lower() for item in raw if item)
+    return sender, recipients
+
+
+def _self_addressed(message: dict) -> bool:
+    """Joey mailing a digest to himself. Those quotes already name POs."""
+    sender, recipients = _addresses(message)
+    if sender != MAILBOX or not recipients:
+        return False
+    return all(address == MAILBOX for address in recipients)
+
+
+def _outside_recipient(message: dict) -> bool:
+    _sender, recipients = _addresses(message)
+    return any(address and not address.endswith("@opendc.ca") for address in recipients)
+
+
+def work_description_links(text: str) -> list:
+    """``(po_number, ack, vendor_hint)`` from a Work Description.
+
+    An entry with an acknowledgement is kept. A bare ``PO-####`` is kept
+    with an empty acknowledgement. The first S-ORD in the whole text is
+    not copied onto every purchase order.
+    """
+    found = []
+    seen = set()
+    for match in _WD_ENTRY_RE.finditer(text or ""):
+        po = _po_number(match.group(1))
+        if not po or po in seen:
+            continue
+        seen.add(po)
+        ack = (match.group(3) or "").strip().strip("|").strip()
+        token = ack_token(ack) or ack
+        found.append((po, token, (match.group(2) or "").strip()))
+    for match in _WD_BARE_RE.finditer(text or ""):
+        po = _po_number(match.group(1))
+        if not po or po in seen:
+            continue
+        seen.add(po)
+        found.append((po, "", ""))
+    return found
+
+
+def _excel_orders(payload: dict) -> tuple:
+    """Turn Joey's Excel file into per-sales-order rows plus PO notes.
+
+    Stock sentences are full-stock marks. A green sales-order status that
+    is not "needs PO" is also full stock. Nothing in po_status is dropped:
+    the second value is keyed by purchase-order number.
+    """
+    orders: dict = {}
+
+    def slot(raw) -> dict:
+        so = normalize_so(str(raw))
+        if not so:
+            return {}
+        return orders.setdefault(so, {"stock": "none", "links": [], "ignore_pos": []})
+
+    for raw, text in (payload.get("stock") or {}).items():
+        row = slot(raw)
+        if not row:
+            continue
+        row["stock"] = "full"
+        row["note"] = str(text or "").strip()
+    for raw, body in (payload.get("so_status") or {}).items():
+        row = slot(raw)
+        if not row or not isinstance(body, dict):
+            continue
+        status = str(body.get("status") or "").strip()
+        colour = str(body.get("colour") or "").strip()
+        note = str(body.get("note") or "").strip()
+        extra = " — ".join(part for part in (f"[{colour}] {status}".strip(), note) if part)
+        row["note"] = " ".join(part for part in (row.get("note"), extra) if part).strip()
+        if colour == "green" and "needs po" not in status.lower():
+            row["stock"] = "full"
+    for raw, numbers in (payload.get("links") or {}).items():
+        row = slot(raw)
+        if not row:
+            continue
+        for number in numbers or []:
+            row["links"].append({"po_number": number})
+    for raw, numbers in (payload.get("ignore_pos") or {}).items():
+        row = slot(raw)
+        if not row:
+            continue
+        row["ignore_pos"].extend(list(numbers or []))
+    return orders, dict(payload.get("po_status") or {})
+
+
+def _is_excel_payload(payload: dict) -> bool:
+    if isinstance(payload.get("orders"), dict):
+        return False
+    present = {
+        key for key in ("stock", "links", "ignore_pos", "po_status", "so_status")
+        if payload.get(key)
+    }
+    return bool(present)
+
+
 def import_overrides(db: Session, payload: dict, *, overwrite: bool = False) -> dict:
     """Load stock, notes, manual links, and ignore flags.
 
     Existing stock, notes, and ignored flags are left alone unless
     ``overwrite`` is true. A sync calls this with overwrite false.
     """
-    orders = payload.get("orders") if isinstance(payload, dict) and "orders" in payload else payload
+    if not isinstance(payload, dict):
+        raise ValueError("Expected an object of sales order numbers")
+    po_notes: dict = {}
+    if _is_excel_payload(payload):
+        orders, po_notes = _excel_orders(payload)
+    elif isinstance(payload.get("orders"), dict):
+        orders = payload["orders"]
+        po_notes = dict(payload.get("po_status") or {})
+    else:
+        orders = payload
     if not isinstance(orders, dict):
         raise ValueError("Expected an object of sales order numbers")
     added = 0
@@ -162,9 +298,10 @@ def import_overrides(db: Session, payload: dict, *, overwrite: bool = False) -> 
             body = {"stock": body}
         row = db.query(OrderBoardOverride).filter(OrderBoardOverride.so_number == so).one_or_none()
         if row is None:
-            stock = str(body.get("stock") or "full").strip().lower()
+            supplied = body.get("stock")
+            stock = str(supplied or "none").strip().lower()
             if stock not in STOCK_VALUES:
-                stock = "full"
+                stock = "none"
             db.add(OrderBoardOverride(so_number=so, stock=stock, note=str(body.get("note") or "")))
             added += 1
         else:
@@ -189,8 +326,9 @@ def import_overrides(db: Session, payload: dict, *, overwrite: bool = False) -> 
                 continue
             _manual_link(db, so, po, link.get("vendor_name") or "", link.get("vendor_number") or "")
             links += 1
+    noted = _store_po_notes(db, po_notes)
     db.commit()
-    return {"added": added, "kept": kept, "manual_links": links}
+    return {"added": added, "kept": kept, "manual_links": links, "po_notes": noted}
 
 
 def load_seed_file(db: Session) -> dict:
@@ -202,6 +340,63 @@ def load_seed_file(db: Session) -> dict:
     result = import_overrides(db, payload, overwrite=False)
     result["source"] = str(SEED_PATH.name)
     return result
+
+
+def _po_note_text(body: dict) -> str:
+    status = str(body.get("status") or "").strip()
+    colour = str(body.get("colour") or "").strip()
+    note = str(body.get("note") or "").strip()
+    head = " ".join(part for part in (f"[{colour}]".strip(" ") if colour else "", status) if part).strip()
+    return " — ".join(part for part in (head, note) if part)
+
+
+def _store_po_notes(db: Session, po_notes: dict) -> int:
+    """Keep every Excel purchase-order note, then copy it onto matching links."""
+    kept = 0
+    for raw, body in (po_notes or {}).items():
+        po = _po_number(str(raw))
+        if not po or not isinstance(body, dict):
+            continue
+        row = db.query(OrderBoardPoNote).filter(OrderBoardPoNote.po_number == po).one_or_none()
+        sent_on = parse_date(body.get("sent_date"))
+        ack = str(body.get("ack") or "").strip() or None
+        if row is None:
+            row = OrderBoardPoNote(po_number=po)
+            db.add(row)
+        row.note = _po_note_text(body) or row.note
+        row.sent = bool(body.get("sent")) or row.sent
+        if sent_on:
+            row.sent_on = sent_on
+            row.sent = True
+        if ack:
+            row.ack = ack
+        if body.get("colour"):
+            row.colour = str(body.get("colour"))
+        if body.get("status"):
+            row.status = str(body.get("status"))
+        row.updated_at = datetime.utcnow()
+        kept += 1
+        for link in db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == po).all():
+            _apply_po_note(link, row)
+    return kept
+
+
+def _apply_po_note(link: OrderBoardPoLink, note: OrderBoardPoNote) -> None:
+    """Staff Excel facts. Sync does not clear the note or a locked sent date."""
+    if note.note and not link.note:
+        link.note = note.note
+    if note.sent:
+        link.po_sent = True
+    if note.sent_on and not link.sent_on_locked:
+        link.po_sent_on = note.sent_on
+        link.sent_on_locked = True
+    if note.ack and not link.ack_override:
+        link.ack_override = note.ack
+    if note.colour == "purple" or "shipped" in str(note.status or "").lower():
+        link.packing_slip_in = True
+        if note.status and not link.packing_slip:
+            link.packing_slip = note.status
+    link.updated_at = datetime.utcnow()
 
 
 def _set_ignored(db: Session, so: str, po: str, ignored: bool) -> OrderBoardPoLink:
@@ -299,12 +494,15 @@ def _fill_link(row: OrderBoardPoLink, facts: dict, now: datetime) -> None:
         row.po_order_date = facts["po_order_date"]
     if facts.get("po_sent"):
         row.po_sent = True
-    if facts.get("po_sent_on"):
+    if facts.get("po_sent_on") and not row.sent_on_locked:
         row.po_sent_on = facts["po_sent_on"]
     if facts.get("email_sent_at") and row.email_sent_at is None:
         row.email_sent_at = facts["email_sent_at"]
     if facts.get("vendor_ack") and not row.ack_override:
-        row.vendor_ack = facts["vendor_ack"]
+        # A Work Description acknowledgement is already on this link.
+        # Do not replace it with a different vendor order number.
+        if not ack_token(row.vendor_ack or ""):
+            row.vendor_ack = facts["vendor_ack"]
     if facts.get("vendor_ack_on") and not row.ack_on_override:
         if row.vendor_ack_on is None or facts.get("vendor_ack"):
             row.vendor_ack_on = facts["vendor_ack_on"]
@@ -323,6 +521,34 @@ def _fill_link(row: OrderBoardPoLink, facts: dict, now: datetime) -> None:
     row.updated_at = now
 
 
+def merge_purchase_order_cards(purchase_orders: list, cards: Optional[list]) -> dict:
+    """Copy Your Reference and Vendor Order No onto each open purchase order.
+
+    Returns the cards keyed by ``po_key`` so a closed purchase order named
+    in a Work Description can still pick up its vendor.
+    """
+    by_key = {}
+    for card in cards or []:
+        if not isinstance(card, dict):
+            continue
+        key = po_key(card.get("No") or card.get("number"))
+        if key:
+            by_key[key] = card
+    for po in purchase_orders or []:
+        card = by_key.get(po_key(po.get("number")))
+        if not card:
+            continue
+        reference = card.get("Your_Reference") or card.get("yourReference")
+        if reference and not (po.get("yourReference") or po.get("your_reference")):
+            po["yourReference"] = reference
+        vendor_order = card.get("Vendor_Order_No") or card.get("vendor_order_no")
+        if vendor_order and not (po.get("vendor_order_no") or po.get("vendorOrderNo")):
+            po["vendor_order_no"] = vendor_order
+        if card.get("Expected_Receipt_Date") and not po.get("expectedReceiptDate"):
+            po["expectedReceiptDate"] = card.get("Expected_Receipt_Date")
+    return by_key
+
+
 def apply_snapshot(
     db: Session,
     sales_orders: list,
@@ -332,20 +558,27 @@ def apply_snapshot(
     messages: Optional[list] = None,
     *,
     now: Optional[datetime] = None,
+    purchase_order_cards: Optional[list] = None,
 ) -> dict:
     """Upsert the stored board. Manual overrides survive a second run."""
     now = now or datetime.utcnow()
     load_seed_file(db)
+    cards_by_key = merge_purchase_order_cards(purchase_orders, purchase_order_cards)
     mail = scan_messages(messages or [])
     work = {
         normalize_so(str(key)) or str(key): clean_work_description(value)
         for key, value in (work_descriptions or {}).items()
     }
     received_keys = set()
+    receipt_vendor = {}
     for receipt in receipts or []:
         key = po_key(receipt.get("orderNumber") or receipt.get("order_number"))
-        if key:
-            received_keys.add(key)
+        if not key:
+            continue
+        received_keys.add(key)
+        name = receipt.get("vendorName") or receipt.get("vendor_name")
+        if name:
+            receipt_vendor[key] = str(name)
 
     id_to_so = {}
     seen_sos = set()
@@ -379,6 +612,7 @@ def apply_snapshot(
             row.work_description = text
         row.synced_at = now
 
+    db.flush()
     for existing in db.query(OrderBoardOrder).all():
         if existing.so_number not in seen_sos:
             existing.in_bc = False
@@ -408,20 +642,84 @@ def apply_snapshot(
                 db.flush()
             _fill_link(current, facts, now)
 
+    open_by_key = {}
+    for po in purchase_orders or []:
+        key = po_key(po.get("number"))
+        if key:
+            open_by_key[key] = po
+
+    for order_row in db.query(OrderBoardOrder).filter(OrderBoardOrder.in_bc.is_(True)).all():
+        text = order_row.work_description or ""
+        entries = work_description_links(text)
+        for po_number, ack, vendor_hint in entries:
+            if order_row.so_number not in seen_sos:
+                continue
+            wanted.add((order_row.so_number, po_number))
+            current = (
+                db.query(OrderBoardPoLink)
+                .filter(
+                    OrderBoardPoLink.so_number == order_row.so_number,
+                    OrderBoardPoLink.po_number == po_number,
+                )
+                .one_or_none()
+            )
+            if current is not None and current.ignored:
+                continue
+            if current is None:
+                current = OrderBoardPoLink(
+                    so_number=order_row.so_number,
+                    po_number=po_number,
+                    origin="work_description",
+                )
+                db.add(current)
+                db.flush()
+            elif current.origin == "sync":
+                current.origin = "work_description"
+            if vendor_hint and not current.vendor_name:
+                current.vendor_name = vendor_hint
+                current.upwardor = is_upwardor(current.vendor_number, vendor_hint)
+            if ack and not current.ack_override and not order_row.ack_override:
+                current.vendor_ack = ack
+                current.po_sent = True
+        if not entries:
+            token = ack_token(text)
+            only = [
+                link for link in db.query(OrderBoardPoLink).filter(
+                    OrderBoardPoLink.so_number == order_row.so_number
+                ).all()
+                if not link.ignored
+            ]
+            if token and len(only) == 1 and not only[0].ack_override and not order_row.ack_override:
+                only[0].vendor_ack = token
+                only[0].po_sent = True
+
+    for current in db.query(OrderBoardPoLink).all():
+        if current.ignored or current.origin not in {"manual", "work_description"}:
+            continue
+        key = po_key(current.po_number)
+        po = open_by_key.get(key)
+        if po is not None:
+            _fill_link(current, _link_facts(po, mail, received_keys), now)
+        elif key in received_keys:
+            current.received_status = "Received"
+            if not current.vendor_name and receipt_vendor.get(key):
+                current.vendor_name = receipt_vendor[key]
+                current.upwardor = is_upwardor(None, current.vendor_name)
+        else:
+            card = cards_by_key.get(key) or {}
+            vendor_order = str(card.get("Vendor_Order_No") or "").strip()
+            if vendor_order and not current.ack_override:
+                current.vendor_ack = current.vendor_ack or vendor_order
+                current.po_sent = True
+        saved = db.query(OrderBoardPoNote).filter(OrderBoardPoNote.po_number == current.po_number).one_or_none()
+        if saved is not None:
+            _apply_po_note(current, saved)
+
     for current in db.query(OrderBoardPoLink).all():
         if current.origin != "sync" or current.ignored:
             continue
         if current.so_number in seen_sos and (current.so_number, current.po_number) not in wanted:
             db.delete(current)
-
-    for order_row in db.query(OrderBoardOrder).filter(OrderBoardOrder.in_bc.is_(True)).all():
-        token = ack_token(order_row.work_description or "")
-        if not token or order_row.ack_override:
-            continue
-        for link in db.query(OrderBoardPoLink).filter(OrderBoardPoLink.so_number == order_row.so_number).all():
-            if link.ignored or link.ack_override:
-                continue
-            link.vendor_ack = token
 
     db.commit()
     return {
@@ -499,6 +797,83 @@ def collect_mail(client, now: datetime) -> tuple:
     return {"status": "scanned", "detail": f"{len(messages)} messages", "count": len(messages)}, messages
 
 
+def _read_work_descriptions(bc) -> tuple:
+    reader = getattr(bc, "read_order_board_work_descriptions", None)
+    if reader is not None:
+        try:
+            found, error = reader()
+            return found or {}, error
+        except Exception as exc:
+            logger.warning("Work Description skipped: %s", exc)
+            return {}, str(exc)
+    try:
+        return (bc.list_sales_order_work_descriptions() or {}), None
+    except Exception as exc:
+        logger.warning("Work Description skipped: %s", exc)
+        return {}, str(exc)
+
+
+def _read_purchase_order_cards(bc) -> tuple:
+    reader = getattr(bc, "list_purchase_order_cards", None)
+    if reader is None:
+        return [], None
+    try:
+        found, error = reader()
+        return found or [], error
+    except Exception as exc:
+        logger.warning("PurchaseOrderCard skipped: %s", exc)
+        return [], str(exc)
+
+
+def backfill_sent_search(db: Session, client, now: datetime) -> int:
+    """Search Sent Items with no lookback for purchase orders still marked unsent.
+
+    A hit to someone outside opendc.ca sets ``po_sent``. A miss is cached
+    on ``sent_search_at`` so the next sync does not search it again.
+    Self-addressed digests do not count.
+    """
+    if client is None or not graph_configured() or not hasattr(client, "search_sent_items"):
+        return 0
+    checked = 0
+    links = (
+        db.query(OrderBoardPoLink)
+        .filter(OrderBoardPoLink.po_sent.is_(False), OrderBoardPoLink.ignored.is_(False))
+        .all()
+    )
+    seen = set()
+    for link in links:
+        if link.sent_search_at is not None or link.po_number in seen:
+            if link.po_number in seen and link.sent_search_at is None:
+                link.sent_search_at = now
+            continue
+        seen.add(link.po_number)
+        try:
+            messages = client.search_sent_items(MAILBOX, link.po_number) or []
+        except Exception as exc:
+            logger.warning("Sent Items search failed for %s: %s", link.po_number, exc)
+            continue
+        hit_at = None
+        for message in messages:
+            if _self_addressed(message) or not _outside_recipient(message):
+                continue
+            blob = f"{message.get('subject') or ''}\n{message.get('bodyPreview') or ''}"
+            if link.po_number.lower() not in blob.lower() and po_key(link.po_number) not in blob:
+                continue
+            hit_at = _iso_dt(message.get("sentDateTime"))
+            break
+        for sibling in links:
+            if sibling.po_number != link.po_number or sibling.ignored:
+                continue
+            sibling.sent_search_at = now
+            if hit_at is not None:
+                sibling.po_sent = True
+                if sibling.email_sent_at is None:
+                    sibling.email_sent_at = hit_at
+        checked += 1
+    db.commit()
+    return checked
+
+
 def run_sync(db: Session, bc, mail_client=None, *, now: Optional[datetime] = None) -> dict:
     """One sync. A failed pull leaves the stored board as it was."""
     now = now or datetime.utcnow()
@@ -510,11 +885,8 @@ def run_sync(db: Session, bc, mail_client=None, *, now: Optional[datetime] = Non
         sales = bc.list_all_sales_orders()
         purchase_orders = bc.list_all_purchase_orders()
         receipts = bc.list_purchase_receipt_headers()
-        try:
-            work = bc.list_sales_order_work_descriptions() or {}
-        except Exception as exc:
-            logger.warning("Work Description skipped: %s", exc)
-            work = {}
+        work, wd_error = _read_work_descriptions(bc)
+        cards, card_error = _read_purchase_order_cards(bc)
         mail_meta, messages = collect_mail(mail_client, now)
         summary = apply_snapshot(
             db,
@@ -524,8 +896,19 @@ def run_sync(db: Session, bc, mail_client=None, *, now: Optional[datetime] = Non
             work,
             messages,
             now=now,
+            purchase_order_cards=cards,
         )
         summary["mail"] = mail_meta
+        summary["work_description"] = "failed" if wd_error else len(work)
+        if wd_error:
+            summary["work_description_error"] = wd_error[:300]
+        summary["purchase_order_cards"] = "failed" if card_error else len(cards)
+        try:
+            summary["sent_search"] = backfill_sent_search(db, mail_client, now)
+        except Exception as exc:
+            logger.warning("Sent Items backfill failed: %s", exc)
+            summary["sent_search"] = "failed"
+            summary["sent_search_error"] = str(exc)[:300]
         run = db.query(OrderBoardSyncRun).filter(OrderBoardSyncRun.id == run.id).one()
         run.status = "success"
         run.finished_at = now

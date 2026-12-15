@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.api.staff_principal import require_staff
@@ -49,8 +49,17 @@ class OverrideIn(BaseModel):
 
 
 class ImportIn(BaseModel):
-    orders: dict
+    """Staff ``orders`` map, or Joey's Excel file (stock, links, ignore_pos, notes)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    orders: dict | None = None
     overwrite: bool = False
+    stock: dict | None = None
+    links: dict | None = None
+    ignore_pos: dict | None = None
+    po_status: dict | None = None
+    so_status: dict | None = None
 
 
 class KioskTokenIn(BaseModel):
@@ -248,7 +257,9 @@ def order_board_import(
     if not has_permission(_current_user, "sales_orders.edit"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have permission to do that")
     try:
-        return import_overrides(db, {"orders": body.orders}, overwrite=body.overwrite)
+        raw = body.model_dump()
+        overwrite = bool(raw.pop("overwrite", False))
+        return import_overrides(db, raw, overwrite=overwrite)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

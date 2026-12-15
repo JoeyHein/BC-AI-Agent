@@ -109,7 +109,7 @@ def clean_work_description(value: Any) -> str:
     text = " ".join(str(value).replace("\x00", " ").split())
     if not text or text.startswith("0001-01-01"):
         return ""
-    return text[:180]
+    return text[:4000]
 
 
 def work_description_on_order(order: dict) -> str:
@@ -699,10 +699,24 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
             if credit and "Credit" not in badges:
                 badges.append("Credit")
             po_number = (link or {}).get("po_number") or ""
+            link_note = str((link or {}).get("note") or "").strip()
+            row_note = note
+            if link_note and link_note not in row_note:
+                row_note = " ".join(part for part in (row_note, link_note) if part)
             work = str(order.get("work_description") or "").strip()
             override_ack = str((link or {}).get("ack_override") or order.get("ack_override") or "").strip()
             synced_ack = str((link or {}).get("vendor_ack") or "").strip()
-            ack, ack_source = resolve_ack(override_ack, work, synced_ack)
+            # Per-link acknowledgement wins over the first S-ORD in the whole
+            # Work Description. That first token is the wrong purchase order
+            # when one sales order has several.
+            if override_ack:
+                ack, ack_source = resolve_ack(override_ack, "", "")
+            elif synced_ack:
+                token = ack_token(synced_ack)
+                ack = token or synced_ack
+                ack_source = "work_description" if token else "vendor_order_no"
+            else:
+                ack, ack_source = resolve_ack("", work, "")
             label = status_label(colour, badges)
             ack_on = (link or {}).get("ack_on_override") or order.get("ack_on_override") or (link or {}).get("vendor_ack_on")
             expected = (link or {}).get("expected_override") or order.get("expected_override") or (link or {}).get("expected_on")
@@ -739,7 +753,7 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
                 "colour": colour,
                 "badges": badges,
                 "stock": stock,
-                "note": note,
+                "note": row_note,
                 "upwardor": upwardor,
                 "credit": credit,
                 "link_origin": (link or {}).get("origin"),
