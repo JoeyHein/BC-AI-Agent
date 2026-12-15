@@ -340,8 +340,8 @@ def classify_row(
     if has_po and received:
         badges.append("Received")
         return "green", badges
-    if has_po and sent and upwardor and packing_slip_in:
-        badges.append("Upwardor shipped")
+    if has_po and sent and packing_slip_in:
+        badges.append("Upwardor shipped" if upwardor else "Shipped")
         return "purple", badges
     if has_po and sent:
         badges.append("PO sent")
@@ -709,16 +709,33 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
             # Per-link acknowledgement wins over the first S-ORD in the whole
             # Work Description. That first token is the wrong purchase order
             # when one sales order has several.
+            stored_source = str((link or {}).get("ack_source") or "").strip()
             if override_ack:
-                ack, ack_source = resolve_ack(override_ack, "", "")
+                ack = override_ack
+                ack_source = stored_source or "staff"
             elif synced_ack:
                 token = ack_token(synced_ack)
                 ack = token or synced_ack
-                ack_source = "work_description" if token else "vendor_order_no"
+                ack_source = stored_source or ("work_description" if token else "vendor_order_no")
             else:
                 ack, ack_source = resolve_ack("", work, "")
             label = status_label(colour, badges)
             ack_on = (link or {}).get("ack_on_override") or order.get("ack_on_override") or (link or {}).get("vendor_ack_on")
+            from app.services.order_board_ack import ack_overdue_days, edmonton_today
+            overdue_days = None
+            if link is not None:
+                overdue_days = ack_overdue_days({
+                    "ignored": link.get("ignored"),
+                    "ack_hold": link.get("ack_hold"),
+                    "po_sent": sent,
+                    "received_status": link.get("received_status"),
+                    "upwardor": upwardor,
+                    "packing_slip_in": slip_in,
+                    "ack_override": override_ack,
+                    "vendor_ack": ack,
+                    "po_order_date": link.get("po_order_date") or link.get("po_date"),
+                    "stock": stock,
+                }, edmonton_today(generated_at))
             expected = (link or {}).get("expected_override") or order.get("expected_override") or (link or {}).get("expected_on")
             rows.append({
                 "id": f"{so}|{po_number}",
@@ -739,6 +756,11 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
                 "vendor_ack": ack,
                 "vendor_ack_source": ack_source,
                 "vendor_ack_on": _as_iso(ack_on),
+                "ack_overdue": overdue_days is not None,
+                "ack_overdue_days": overdue_days,
+                "ack_reminder_on": _as_iso((link or {}).get("ack_reminder_on")),
+                "ack_hold": (link or {}).get("ack_hold") or "",
+                "shipped_on": _as_iso((link or {}).get("shipped_on")),
                 "po_date": _as_iso((link or {}).get("po_order_date") or (link or {}).get("po_date")),
                 "expected_on": _as_iso(expected),
                 "status_label": label,

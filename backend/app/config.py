@@ -133,6 +133,8 @@ class Settings(BaseSettings):
     # Business Central's SalesOrder page publishes WorkDescription.
     # Work_Description is the name that returns HTTP 400 on this tenant.
     ORDER_BOARD_WORK_DESCRIPTION_FIELD: str = "WorkDescription"
+    # Acknowledgement reminders. Off logs the messages and does not send them.
+    ACK_REMINDER_EMAILS_ENABLED: bool = False
     # Elevated Doors (separate platform). Empty until Joey sets both.
     # The cookie is a Better Auth session for a Medicine Hat branch
     # manager or dispatcher. These routes have no service key.

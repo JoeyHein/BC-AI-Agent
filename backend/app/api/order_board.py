@@ -42,6 +42,8 @@ class OverrideIn(BaseModel):
     link_po: str | None = None
     link_vendor: str | None = None
     ignore_po: str | None = None
+    ack_hold: str | None = None
+    tpl_stock: bool | None = None
     po_number: str | None = None
     vendor_ack: str | None = None
     vendor_ack_on: str | None = None
@@ -204,6 +206,21 @@ def update_order_override(
                 _set_ignored(db, so, po, True)
             db.commit()
         fields = body.model_fields_set
+        if "ack_hold" in fields or "tpl_stock" in fields:
+            from app.services.order_board_ack import normalize_ack_hold, set_po_flags
+            from app.services.order_board_sync import _po_number
+            po = _po_number(body.po_number or "")
+            if not po:
+                raise ValueError("Purchase order number is required")
+            set_po_flags(
+                db,
+                po,
+                ack_hold_set="ack_hold" in fields,
+                ack_hold=normalize_ack_hold(body.ack_hold) if "ack_hold" in fields else None,
+                tpl_stock_set="tpl_stock" in fields,
+                tpl_stock=bool(body.tpl_stock),
+            )
+            db.commit()
         if {"vendor_ack", "vendor_ack_on", "expected_on"} & fields:
             from app.services.order_board_sync import set_staff_fields
             set_staff_fields(
@@ -227,6 +244,41 @@ def update_order_override(
             detail="Saved, but Business Central is not available to refresh the board",
         ) from exc
     return {"override": public_override(row), "board": board}
+
+
+@router.get("/ack-reminders")
+def order_board_ack_reminders(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_staff),
+):
+    """What the next reminder run would send. Does not send mail."""
+    if not has_permission(current_user, "sales_orders.view"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have permission to do that")
+    from app.services.order_board_ack import plan_reminders
+    return plan_reminders(db)
+
+
+@router.get("/communications")
+def order_board_communications(
+    request: Request,
+    po: str = "",
+    db: Session = Depends(get_db),
+):
+    """Emails about one purchase order. Staff or the TV token can read them."""
+    _require_reader(request, db)
+    from app.db.models import OrderBoardCommunication
+    from app.services.order_board_ack import public_communication
+    from app.services.order_board_sync import _po_number
+    number = _po_number(po)
+    if not number:
+        raise HTTPException(status_code=400, detail="Purchase order number is required")
+    rows = (
+        db.query(OrderBoardCommunication)
+        .filter(OrderBoardCommunication.po_number == number)
+        .order_by(OrderBoardCommunication.occurred_at.desc())
+        .all()
+    )
+    return {"po_number": number, "communications": [public_communication(row) for row in rows]}
 
 
 @router.post("/sync")

@@ -488,6 +488,81 @@ const PILL = {
   green: 'bg-green-700 text-white',
 }
 
+function AckCell({ row, className }) {
+  if (row.ack_overdue) {
+    const sent = row.ack_reminder_on ? formatDate(row.ack_reminder_on) : 'not yet'
+    const title = `No ack after ${row.ack_overdue_days} days, reminder sent ${sent}`
+    return (
+      <div className={`${className} font-semibold text-red-700`} title={title}>
+        <div>Pending</div>
+        <div className="text-[10px] font-medium">{row.ack_reminder_on ? formatDate(row.ack_reminder_on) : 'no reminder'}</div>
+      </div>
+    )
+  }
+  const when = row.vendor_ack ? formatDate(row.vendor_ack_on) : ''
+  const title = [row.vendor_ack, when && when !== '—' ? when : '', row.vendor_ack_source].filter(Boolean).join(' · ')
+  return (
+    <div className={className} title={title || undefined}>
+      <div className="truncate">{row.vendor_ack || '—'}</div>
+      {row.vendor_ack && when && when !== '—' && <div className="truncate text-[10px] text-gray-700">{when}</div>}
+    </div>
+  )
+}
+
+function Communications({ row }) {
+  const [items, setItems] = useState(row.communications || null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!row.purchase_order) {
+      setItems([])
+      return undefined
+    }
+    if (sampleMode()) {
+      setItems(row.communications || [])
+      return undefined
+    }
+    const kiosk = new URLSearchParams(window.location.search).get('kiosk') || ''
+    const headers = kiosk ? { 'X-Order-Board-Token': kiosk } : {}
+    let cancelled = false
+    orderBoardApi.communications(row.purchase_order, headers)
+      .then((response) => {
+        if (!cancelled) setItems(response.data.communications || [])
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.response?.data?.detail || 'Communications could not be loaded.')
+      })
+    return () => { cancelled = true }
+  }, [row.purchase_order, row.communications])
+  if (!row.purchase_order) return null
+  return (
+    <div className="px-2 pb-1 text-[11px] text-gray-800">
+      <p className="font-semibold text-gray-600">Communications</p>
+      {error && <p className="text-red-700">{error}</p>}
+      {items == null && !error && <p>Loading…</p>}
+      {items && items.length === 0 && <p>No vendor mail logged for {row.purchase_order}.</p>}
+      {items && items.map((item) => (
+        <p key={`${item.message_id}-${item.so_number}`} className="truncate" title={item.snippet || ''}>
+          <span className="font-semibold">{item.direction === 'outbound' ? 'Out' : 'In'}</span>
+          {' '}
+          {item.occurred_at ? formatDate(String(item.occurred_at).slice(0, 10)) : '—'}
+          {' '}
+          {item.web_link ? <a className="underline" href={item.web_link}>{item.subject || item.kind}</a> : (item.subject || item.kind)}
+          {item.attachment_names?.length > 0 && (
+            <span>
+              {' '}
+              {item.attachments?.length
+                ? item.attachments.map((file) => file.reference
+                  ? <a key={file.reference} className="underline" href={item.web_link || undefined} title={file.reference}>{file.name || 'file'}</a>
+                  : (file.name || 'file'))
+                : item.attachment_names.join(', ')}
+            </span>
+          )}
+        </p>
+      ))}
+    </div>
+  )
+}
+
 function noteText(row) {
   const parts = []
   if (row.note) parts.push(row.note)
@@ -527,18 +602,21 @@ function OrderTable({ rows, dense, editable, saving, onSave, showNotes, openNote
                   {row.purchase_order || '—'}{row.vendor_name ? ` ${row.vendor_name}` : ''}
                 </div>
                 <div className={cell}>{formatDate(row.po_date)}</div>
-                <div className={cell} title={row.vendor_ack}>{row.vendor_ack || '—'}</div>
+                <AckCell row={row} className={cell.replace(' truncate', '')} />
                 <div className={cell}>{formatDate(row.vendor_ack_on)}</div>
                 <div className={cell}>{formatDate(row.expected_on)}</div>
                 <div className={cell}>
-                  <span className={`inline-block rounded-full px-1.5 py-0 font-semibold ${PILL[row.colour] || 'bg-gray-500 text-white'}`}>{row.status_label || '—'}</span>
+                  <span className={`inline-block rounded-full px-1.5 py-0 font-semibold ${PILL[row.colour] || 'bg-gray-500 text-white'}`} title={row.shipped_on ? `Shipped ${formatDate(row.shipped_on)}` : undefined}>{row.status_label || '—'}</span>
                 </div>
                 <button type="button" aria-label={`Notes for ${row.sales_order}`} onClick={() => onToggleRow(row.id)} className="px-0.5 text-center font-bold text-gray-700">
                   {open ? '▾' : '▸'}
                 </button>
               </div>
               {open && (
-                <NoteLine row={row} editable={editable} saving={saving === row.sales_order} onSave={onSave} />
+                <div>
+                  <NoteLine row={row} editable={editable} saving={saving === row.sales_order} onSave={onSave} />
+                  <Communications row={row} />
+                </div>
               )}
             </div>
           )

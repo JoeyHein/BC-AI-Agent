@@ -960,6 +960,7 @@ export const freightEstimatorApi = {
 
 export const orderBoardApi = {
   board: (headers = {}) => apiClient.get('/api/order-board', { headers }),
+  communications: (poNumber, headers = {}) => apiClient.get('/api/order-board/communications', { headers, params: { po: poNumber } }),
   elevated: (headers = {}) => apiClient.get('/api/order-board/elevated', { headers }),
   save: (soNumber, body) => apiClient.patch(`/api/order-board/orders/${encodeURIComponent(soNumber)}`, body),
   tokens: () => apiClient.get('/api/order-board/kiosk-tokens'),

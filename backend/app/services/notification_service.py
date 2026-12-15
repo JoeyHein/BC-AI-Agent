@@ -54,7 +54,9 @@ class NotificationService:
         to_emails: List[str],
         subject: str,
         body: str,
-        is_html: bool = True
+        is_html: bool = True,
+        reply_to: Optional[str] = None,
+        cc: Optional[List[str]] = None,
     ) -> bool:
         """
         Send email via Microsoft Graph API
@@ -96,6 +98,12 @@ class NotificationService:
             },
             "saveToSentItems": "true"
         }
+        if cc:
+            message["message"]["ccRecipients"] = [
+                {"emailAddress": {"address": email}} for email in cc
+            ]
+        if reply_to:
+            message["message"]["replyTo"] = [{"emailAddress": {"address": reply_to}}]
 
         try:
             response = requests.post(url, headers=headers, json=message)

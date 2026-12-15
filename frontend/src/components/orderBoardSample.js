@@ -179,6 +179,24 @@ export function buildSampleBoard() {
   }
 
   for (let i = 0; i < rows.length; i += 1) rows[i] = decorate(rows[i])
+  const overdue = rows.find((row) => row.colour === 'blue' && !row.vendor_ack && row.purchase_order)
+  if (overdue) {
+    overdue.ack_overdue = true
+    overdue.ack_overdue_days = 6
+    overdue.ack_reminder_on = '2026-12-13'
+    overdue.communications = [{
+      message_id: 'sample-1',
+      so_number: overdue.sales_order,
+      direction: 'outbound',
+      occurred_at: '2026-12-13',
+      subject: 'Acknowledgement needed',
+      kind: 'reminder',
+      snippet: 'Could you please send the acknowledgement',
+      web_link: '',
+      attachment_names: [],
+      attachments: [],
+    }]
+  }
 
   rows.sort((a, b) => {
     const band = (item) => (item.status_label === 'No PO' || item.status_label === 'Not sent' ? 0 : item.status_label === 'Sent' ? 1 : item.status_label === 'Shipped' ? 2 : 3)
@@ -261,6 +279,10 @@ function decorate(row) {
     po_date: poDate,
     expected_on: row.expected_on || (row.purchase_order ? row.requested_date : null),
     vendor_ack_on: row.vendor_ack_on || (row.vendor_ack ? row.order_date : null),
+    ack_overdue: row.ack_overdue || false,
+    ack_overdue_days: row.ack_overdue_days || null,
+    ack_reminder_on: row.ack_reminder_on || null,
+    communications: row.communications || [],
     work_description: row.work_description || row.vendor_ack || '',
   }
 }

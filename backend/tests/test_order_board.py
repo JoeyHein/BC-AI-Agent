@@ -22,6 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.api.order_board import router
 from app.db.database import get_db as database_get_db
 from app.db.models import (
+    OrderBoardAckReminder,
+    OrderBoardCommunication,
     OrderBoardKioskToken,
     OrderBoardOrder,
     OrderBoardOverride,
@@ -693,6 +695,8 @@ def client():
         OrderBoardKioskToken.__table__,
         OrderBoardOrder.__table__,
         OrderBoardPoLink.__table__,
+        OrderBoardAckReminder.__table__,
+        OrderBoardCommunication.__table__,
         OrderBoardPoNote.__table__,
         OrderBoardIgnoredPo.__table__,
         OrderBoardSyncRun.__table__,

@@ -132,10 +132,12 @@ def scan_messages(messages: list) -> dict:
             if ack and not is_sent:
                 slot["vendor_ack"] = f"S-ORD {ack.group(1)}"
                 slot["vendor_ack_on"] = parse_date(sent_at)
+                slot["ack_source"] = "email"
                 slot["po_sent"] = True
             if not is_sent and _SHIP_RE.search(blob):
                 slot["packing_slip_in"] = True
                 slot["packing_slip"] = "Packing slip in"
+                slot["shipped_on"] = parse_date(sent_at)
                 slot["po_sent"] = True
             expected = _EXPECT_RE.search(blob)
             if expected and not is_sent and "expected_on" not in slot:
@@ -326,6 +328,17 @@ def import_overrides(db: Session, payload: dict, *, overwrite: bool = False) -> 
             if not po:
                 continue
             _manual_link(db, so, po, link.get("vendor_name") or "", link.get("vendor_number") or "")
+            if "ack_hold" in link or "tpl_stock" in link:
+                from app.services.order_board_ack import normalize_ack_hold, set_po_flags
+                db.flush()
+                set_po_flags(
+                    db,
+                    po,
+                    ack_hold_set="ack_hold" in link,
+                    ack_hold=normalize_ack_hold(link.get("ack_hold")) if "ack_hold" in link else None,
+                    tpl_stock_set="tpl_stock" in link,
+                    tpl_stock=bool(link.get("tpl_stock")),
+                )
             links += 1
     noted = _store_po_notes(db, po_notes)
     hidden = None
@@ -495,6 +508,7 @@ def _link_facts(po: dict, mail: dict, received_keys: set) -> dict:
             po.get("vendorName") or po.get("vendor_name"),
         ),
         "vendor_ack": str(po.get("vendor_order_no") or po.get("vendorOrderNo") or "").strip(),
+        "item_summary": _item_summary(po),
     }
     expected = po_expected_date(po)
     if expected:
@@ -521,6 +535,15 @@ def _link_facts(po: dict, mail: dict, received_keys: set) -> dict:
     return facts
 
 
+def _item_summary(po: dict) -> str:
+    lines = po.get("purchaseOrderLines") or po.get("lines") or []
+    for line in lines:
+        text = " ".join(str(line.get("description") or "").split())
+        if text:
+            return text[:160]
+    return ""
+
+
 def _fill_link(row: OrderBoardPoLink, facts: dict, now: datetime) -> None:
     """Update BC and mail facts. Never changes origin or ignored."""
     row.vendor_name = facts.get("vendor_name") or row.vendor_name
@@ -534,11 +557,15 @@ def _fill_link(row: OrderBoardPoLink, facts: dict, now: datetime) -> None:
         row.po_sent_on = facts["po_sent_on"]
     if facts.get("email_sent_at") and row.email_sent_at is None:
         row.email_sent_at = facts["email_sent_at"]
+    if facts.get("item_summary"):
+        row.item_summary = str(facts["item_summary"])[:160]
     if facts.get("vendor_ack") and not row.ack_override:
         # A Work Description acknowledgement is already on this link.
         # Do not replace it with a different vendor order number.
         if not ack_token(row.vendor_ack or ""):
             row.vendor_ack = facts["vendor_ack"]
+            if row.ack_source != "audit":
+                row.ack_source = facts.get("ack_source") or row.ack_source or "email"
     if facts.get("vendor_ack_on") and not row.ack_on_override:
         if row.vendor_ack_on is None or facts.get("vendor_ack"):
             row.vendor_ack_on = facts["vendor_ack_on"]
@@ -550,6 +577,8 @@ def _fill_link(row: OrderBoardPoLink, facts: dict, now: datetime) -> None:
     if facts.get("packing_slip_in"):
         row.packing_slip_in = True
         row.packing_slip = facts.get("packing_slip") or row.packing_slip or "Packing slip in"
+        if row.shipped_on is None and facts.get("shipped_on"):
+            row.shipped_on = facts["shipped_on"]
     if facts.get("received_status") == "Received" or row.received_status != "Received":
         if facts.get("received_status"):
             row.received_status = facts["received_status"]
@@ -717,6 +746,7 @@ def apply_snapshot(
                 current.upwardor = is_upwardor(current.vendor_number, vendor_hint)
             if ack and not current.ack_override and not order_row.ack_override:
                 current.vendor_ack = ack
+                current.ack_source = current.ack_source or "work_description"
                 current.po_sent = True
         if not entries:
             token = ack_token(text)
@@ -728,6 +758,7 @@ def apply_snapshot(
             ]
             if token and len(only) == 1 and not only[0].ack_override and not order_row.ack_override:
                 only[0].vendor_ack = token
+                only[0].ack_source = only[0].ack_source or "work_description"
                 only[0].po_sent = True
 
     for current in db.query(OrderBoardPoLink).all():
@@ -764,12 +795,23 @@ def apply_snapshot(
         if current.so_number in seen_sos and (current.so_number, current.po_number) not in wanted:
             db.delete(current)
 
+    communications = 0
+    backfill = None
+    try:
+        from app.services.order_board_ack import apply_ack_backfill, record_communications
+        db.flush()
+        communications = record_communications(db, messages or [])
+        backfill = apply_ack_backfill(db)
+    except Exception as exc:
+        logger.warning("Order board communications were not stored: %s", exc)
     db.commit()
     return {
         "sales_orders": len(seen_sos),
         "links": len(wanted),
         "receipts": len(received_keys),
         "mail_purchase_orders": len(mail),
+        "communications": communications,
+        "ack_backfill": backfill,
     }
 
 
@@ -803,6 +845,7 @@ def set_staff_fields(
             db.add(row)
         if set_ack:
             row.ack_override = (vendor_ack or "").strip() or None
+            row.ack_source = "staff"
         if set_ack_on:
             row.ack_on_override = ack_on
         if set_expected:
@@ -834,10 +877,29 @@ def collect_mail(client, now: datetime) -> tuple:
                 message = dict(message)
                 message["folder"] = flag
                 messages.append(message)
+        _attach_file_names(client, messages)
     except Exception as exc:
         logger.warning("Order board mail scan failed: %s", exc)
         return {"status": "failed", "detail": str(exc)[:500]}, []
     return {"status": "scanned", "detail": f"{len(messages)} messages", "count": len(messages)}, messages
+
+
+def _attach_file_names(client, messages: list) -> None:
+    """Names and Graph ids only. The bytes stay in the mailbox."""
+    if client is None or not hasattr(client, "list_attachments"):
+        return
+    fetched = 0
+    for message in messages:
+        if fetched >= 40 or message.get("attachments") or not message.get("hasAttachments"):
+            continue
+        message_id = message.get("id")
+        if not message_id:
+            continue
+        try:
+            message["attachments"] = client.list_attachments(MAILBOX, message_id) or []
+            fetched += 1
+        except Exception as exc:
+            logger.warning("Attachment names skipped for %s: %s", message_id, exc)
 
 
 def _read_work_descriptions(bc) -> tuple:

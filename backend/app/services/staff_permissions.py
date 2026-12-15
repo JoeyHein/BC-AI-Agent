@@ -602,7 +602,7 @@ def permission_for(method: str, path: str):
         return None
     if path.startswith("/api/shop-tv"):
         return ("perm", "users.manage")
-    if path in ("/api/order-board", "/api/order-board/elevated") and method in _SAFE:
+    if path in ("/api/order-board", "/api/order-board/elevated", "/api/order-board/communications") and method in _SAFE:
         # The route accepts a staff login or an order-board kiosk token.
         # A bearer-token demand here would reject the TV before that check.
         return None

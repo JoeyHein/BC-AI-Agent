@@ -124,6 +124,22 @@ class SchedulerService:
         )
         logger.info("✓ Scheduled: Order board sync every 15 minutes, 07:00-18:45 America/Edmonton (Mon-Fri)")
 
+        # Ack reminders once each weekday, after the morning board sync.
+        # The flag defaults off, so this logs the emails and does not send them.
+        self.scheduler.add_job(
+            func=self._order_board_ack_reminder_job,
+            trigger=CronTrigger(
+                day_of_week="mon-fri",
+                hour=8,
+                minute=15,
+                timezone="America/Edmonton",
+            ),
+            id="order_board_ack_reminder",
+            name="Order board ack reminders — dry run unless enabled",
+            replace_existing=True,
+        )
+        logger.info("✓ Scheduled: Order board ack reminders at 08:15 America/Edmonton (Mon-Fri)")
+
         # Weekly-email send queue — fire portal-scheduled campaigns once due.
         # Mailchimp's native scheduling is paid; instead the /schedule endpoint
         # parks a built draft locally (status='scheduled') and this job sends it
@@ -716,6 +732,27 @@ class SchedulerService:
             logger.info("Order board sync: %s", result.get("status"))
         except Exception as exc:
             logger.error("Order board sync failed: %s", exc, exc_info=True)
+        finally:
+            if db is not None:
+                try:
+                    db.close()
+                except Exception:
+                    pass
+
+    def _order_board_ack_reminder_job(self):
+        """Email vendors whose acknowledgement is late, or log the dry run."""
+        db = None
+        try:
+            db = SessionLocal()
+            from app.services.order_board_ack import run_ack_reminders
+            result = run_ack_reminders(db)
+            logger.info(
+                "Order board ack reminders: sent=%s dry_run=%s",
+                result.get("sent"),
+                result.get("dry_run"),
+            )
+        except Exception as exc:
+            logger.error("Order board ack reminders failed: %s", exc, exc_info=True)
         finally:
             if db is not None:
                 try:

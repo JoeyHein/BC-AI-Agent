@@ -14,6 +14,8 @@ from sqlalchemy.pool import StaticPool
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.db.models import (
+    OrderBoardAckReminder,
+    OrderBoardCommunication,
     OrderBoardIgnoredPo,
     OrderBoardOrder,
     OrderBoardOverride,
@@ -81,6 +83,8 @@ def db():
         OrderBoardOrder.__table__,
         OrderBoardOverride.__table__,
         OrderBoardPoLink.__table__,
+        OrderBoardAckReminder.__table__,
+        OrderBoardCommunication.__table__,
         OrderBoardPoNote.__table__,
         OrderBoardIgnoredPo.__table__,
         OrderBoardSyncRun.__table__,
