@@ -272,8 +272,11 @@ def _is_excel_payload(payload: dict) -> bool:
 def import_overrides(db: Session, payload: dict, *, overwrite: bool = False) -> dict:
     """Load stock, notes, manual links, and ignore flags.
 
-    Existing stock, notes, and ignored flags are left alone unless
-    ``overwrite`` is true. A sync calls this with overwrite false.
+    Existing stock and notes are left alone unless ``overwrite`` is true.
+    Naming a purchase order under ``links`` clears an earlier ignore on
+    that sales order, unless this import also ignores it or the purchase
+    order is still on the global hide list. A sync calls this with
+    overwrite false.
     """
     if not isinstance(payload, dict):
         raise ValueError("Expected an object of sales order numbers")
@@ -290,6 +293,8 @@ def import_overrides(db: Session, payload: dict, *, overwrite: bool = False) -> 
     added = 0
     kept = 0
     links = 0
+    linked_rows = []
+    ignored_in_body = {}
     for raw_so, body in orders.items():
         so = normalize_so(str(raw_so))
         if not so:
@@ -314,25 +319,63 @@ def import_overrides(db: Session, payload: dict, *, overwrite: bool = False) -> 
                         row.stock = stock
                 if "note" in body:
                     row.note = str(body.get("note") or "")
+        blocked_here = set()
         for number in body.get("ignore_pos") or []:
             po = _po_number(str(number))
             if not po:
                 continue
+            blocked_here.add(po)
             _set_ignored(db, so, po, True)
+        ignored_in_body[so] = blocked_here
+        if blocked_here:
+            db.flush()
         for link in body.get("links") or []:
             if isinstance(link, str):
                 link = {"po_number": link}
             po = _po_number(str(link.get("po_number") or ""))
             if not po:
                 continue
-            _manual_link(db, so, po, link.get("vendor_name") or "", link.get("vendor_number") or "")
+            linked_rows.append(
+                _manual_link(db, so, po, link.get("vendor_name") or "", link.get("vendor_number") or "")
+            )
             links += 1
     noted = _store_po_notes(db, po_notes)
     hidden = None
+    # Flush so a link created above is visible to the global-hide update.
+    # The test session disables autoflush.
+    db.flush()
     if "ignored_pos_global" in payload:
         hidden = _store_global_ignored(db, payload.get("ignored_pos_global") or [])
+    db.flush()
+    still_hidden = _global_ignored(db)
+    # Naming a purchase order in links is the staff decision to show it
+    # again, once it is off the global hide list and not ignored in this
+    # same import. A purchase order that is still hidden stays ignored.
+    unignored = 0
+    seen = set()
+    for link in linked_rows:
+        key = (link.so_number, link.po_number)
+        if key in seen:
+            continue
+        seen.add(key)
+        if link.po_number in still_hidden or link.po_number in ignored_in_body.get(link.so_number, ()):
+            if not link.ignored:
+                link.ignored = True
+                link.updated_at = datetime.utcnow()
+            continue
+        if not link.ignored:
+            continue
+        link.ignored = False
+        link.updated_at = datetime.utcnow()
+        unignored += 1
     db.commit()
-    result = {"added": added, "kept": kept, "manual_links": links, "po_notes": noted}
+    result = {
+        "added": added,
+        "kept": kept,
+        "manual_links": links,
+        "po_notes": noted,
+        "unignored": unignored,
+    }
     if hidden is not None:
         result["ignored_pos_global"] = hidden
     return result

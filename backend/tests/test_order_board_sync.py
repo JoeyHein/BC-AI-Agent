@@ -407,6 +407,49 @@ class TestPurchaseOrderMatching:
         }])
         assert found == {}
 
+    def test_import_link_clears_ignore_once_the_po_leaves_the_global_list(self, db):
+        import_overrides(db, {
+            "orders": {"SO-001394": {"ignore_pos": ["PO-001143"]}},
+            "ignored_pos_global": ["PO-001099", "PO-001155", "PO-000885", "PO-001143"],
+        })
+        link = db.query(OrderBoardPoLink).one()
+        assert link.ignored is True
+        result = import_overrides(db, {
+            "orders": {"SO-001394": {"links": [{"po_number": "PO-001143"}]}},
+            "ignored_pos_global": ["PO-001099", "PO-001155", "PO-000885"],
+        })
+        assert result["unignored"] == 1
+        db.refresh(link)
+        assert link.ignored is False
+        hidden = {row.po_number for row in db.query(OrderBoardIgnoredPo).all()}
+        assert hidden == {"PO-001099", "PO-001155", "PO-000885"}
+        apply_snapshot(
+            db,
+            [_so("SO-001394")],
+            [_po("PO-001143", description="Built from SO-001394")],
+            [],
+            {},
+            [],
+            now=NOW,
+        )
+        board = assemble(db, now=NOW)
+        row = next(item for item in board["rows"] if item["sales_order"] == "SO-001394")
+        assert row["purchase_order"] == "PO-001143"
+
+    def test_import_link_stays_ignored_while_hidden_or_named_in_ignore_pos(self, db):
+        named = import_overrides(db, {
+            "orders": {"SO-001394": {"links": ["PO-001143"], "ignore_pos": ["PO-001143"]}},
+        })
+        assert named["unignored"] == 0
+        assert db.query(OrderBoardPoLink).one().ignored is True
+        still = import_overrides(db, {
+            "orders": {"SO-001187": {"links": ["PO-000885"]}},
+            "ignored_pos_global": ["PO-000885"],
+        })
+        assert still["unignored"] == 0
+        other = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-000885").one()
+        assert other.ignored is True
+
     def test_import_without_stock_stays_none(self, db):
         result = import_overrides(db, {"SO-001500": {"links": ["PO-001999"], "note": "Tracks only"}})
         row = db.query(OrderBoardOverride).filter(OrderBoardOverride.so_number == "SO-001500").one()
@@ -455,6 +498,7 @@ class TestPurchaseOrderMatching:
         hidden = {row.po_number for row in db.query(OrderBoardIgnoredPo).all()}
         assert hidden == {"PO-001099", "PO-001155", "PO-000885", "PO-001143"}
         assert result["ignored_pos_global"] == 4
+        assert result["unignored"] == 0
 
     def test_a_globally_ignored_purchase_order_is_not_linked_from_any_source(self, db):
         import_overrides(db, {"ignored_pos_global": ["PO-001099"]})
