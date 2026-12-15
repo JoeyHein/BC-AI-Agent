@@ -102,7 +102,7 @@ function formatMoney(value) {
 
 function sentLabel(row) {
   if (!row.purchase_order) return '—'
-  if (!row.po_sent) return 'Not sent'
+  if (!row.po_sent) return 'PO not sent'
   if (row.po_sent_on) return formatDate(row.po_sent_on)
   return 'Sent'
 }

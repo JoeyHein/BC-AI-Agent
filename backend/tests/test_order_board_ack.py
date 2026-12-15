@@ -47,6 +47,7 @@ def _blue(**extra):
         "ack_override": "",
         "vendor_ack": "",
         "po_order_date": date(2026, 12, 1),
+        "po_sent_on": date(2026, 12, 1),
         "stock": "none",
     }
     payload.update(extra)
@@ -90,6 +91,7 @@ def _add(db, so, po, **kwargs):
         origin="sync",
         po_sent=True,
         po_order_date=date(2026, 12, 1),
+        po_sent_on=date(2026, 12, 1),
         vendor_name="Upwardor",
         vendor_number="UPW",
         received_status="Not received",
@@ -112,8 +114,8 @@ CONTACTS = [
 class TestOverdue:
     def test_blue_row_with_no_ack_is_overdue_after_three_days(self):
         assert ack_overdue_days(_blue(), TODAY) == 14
-        assert ack_overdue_days(_blue(po_order_date=date(2026, 12, 12)), TODAY) is None
-        assert ack_overdue_days(_blue(po_order_date=date(2026, 12, 11)), TODAY) == 4
+        assert ack_overdue_days(_blue(po_sent_on=date(2026, 12, 12)), TODAY) is None
+        assert ack_overdue_days(_blue(po_sent_on=date(2026, 12, 11)), TODAY) == 4
 
     def test_an_ack_or_a_hold_or_a_green_row_is_not_overdue(self):
         assert ack_overdue_days(_blue(vendor_ack="S-ORD1"), TODAY) is None
@@ -273,14 +275,15 @@ class TestCommunicationsAndBackfill:
         assert result["holds"] == 2
         assert result["unconfirmed"] == ["PO-001121", "PO-001105"]
         known = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001146").one()
-        assert known.ack_override == "S-ORD117322"
-        assert known.ack_on_override == date(2026, 12, 14)
+        assert known.vendor_ack == "S-ORD117322"
+        assert known.vendor_ack_on == date(2026, 12, 14)
+        assert known.ack_override is None
         assert known.ack_source == "audit"
         revised = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001119").one()
-        assert revised.ack_on_override == date(2026, 12, 10)
+        assert revised.vendor_ack_on == date(2026, 12, 10)
         assert "Revised Dec 10" in revised.note
         nice = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001139").one()
-        assert nice.ack_override == "SO-888714 / SO-888715"
+        assert nice.vendor_ack == "SO-888714 / SO-888715"
         assert db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001137").one().ack_hold == "on_hold"
         assert db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001027").one().ack_hold == "no_ack"
         missing = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001121").one()
@@ -291,3 +294,48 @@ class TestCommunicationsAndBackfill:
         apply_ack_backfill(db)
         db.refresh(known)
         assert known.ack_override == "KEEP"
+
+    def test_one_ack_is_not_copied_onto_every_purchase_order(self):
+        from app.services.order_board_ack import paired_ack
+        message = {
+            "subject": "Updates",
+            "bodyPreview": "PO-001146 is S-ORD117322\nPO-001147 is still open",
+            "attachments": [{"name": "PO-001147 Pick ticket.pdf"}],
+        }
+        assert paired_ack(message, "PO-001146") == "S-ORD117322"
+        assert paired_ack(message, "PO-001147") == ""
+
+    def test_pending_backfill_fills_the_number_and_keeps_staff_text(self, db):
+        _add(db, "SO-1", "PO-001033", vendor_ack="pending", ack_source="work_description")
+        _add(db, "SO-2", "PO-001059", ack_override="Acknowledged by Cardinal", ack_source="staff", vendor_ack="pending")
+        apply_ack_backfill(db)
+        db.commit()
+        elton = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001033").one()
+        assert elton.vendor_ack == "0267878"
+        assert elton.vendor_ack_on.isoformat() == "2026-11-26"
+        cardinal = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001059").one()
+        assert cardinal.ack_override == "Acknowledged by Cardinal"
+        assert cardinal.vendor_ack == "201042"
+        assert cardinal.vendor_ack_on.isoformat() == "2026-12-03"
+
+    def test_body_shipped_is_not_a_packing_slip(self):
+        from app.services.order_board_ack import slip_evidence
+        assert slip_evidence({"subject": "Status", "bodyPreview": "not yet shipped", "attachments": []}) is False
+        assert slip_evidence({"subject": "Update", "bodyPreview": "It shipped yesterday", "attachments": []}) is False
+        assert slip_evidence({"subject": "PO-001107", "attachments": [{"name": "Pick ticket.pdf"}]}) is True
+
+    def test_released_is_receiving_and_open_without_email_is_not_sent(self):
+        from app.services.order_board_status import classify_row, status_label
+        colour, badges = classify_row(
+            stock="none", has_po=True, sent=False, received=False,
+            upwardor=False, packing_slip_in=False, receiving=True,
+        )
+        assert colour == "blue"
+        assert status_label(colour, badges) == "Receiving"
+        colour, badges = classify_row(
+            stock="none", has_po=True, sent=False, received=False,
+            upwardor=False, packing_slip_in=False,
+        )
+        assert colour == "red"
+        assert status_label(colour, badges) == "PO not sent"
+        assert ack_overdue_days(_blue(po_sent=False, po_sent_on=date(2026, 12, 1)), TODAY) is None

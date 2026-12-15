@@ -57,7 +57,7 @@ _HOLD = {
 }
 _TPL = re.compile(r"\b3\s*pl\b|redcliff", re.IGNORECASE)
 _PO_RE = re.compile(r"\bPO-?\s*(\d{3,8})\b", re.IGNORECASE)
-_SHIP_RE = re.compile(r"packing\s*slip|pack(?:ing)?\s*list|\bshipped\b", re.IGNORECASE)
+_SLIP_RE = re.compile(r"packing\s*slip|pick\s*ticket", re.IGNORECASE)
 _INVOICE_RE = re.compile(r"\binvoice\b", re.IGNORECASE)
 _REVISION_RE = re.compile(r"\brevis", re.IGNORECASE)
 _ETA_RE = re.compile(r"\beta\b|expected|ready date", re.IGNORECASE)
@@ -97,29 +97,31 @@ def ack_is_held(value) -> bool:
 
 
 def ack_overdue_days(link: dict, today: date) -> Optional[int]:
-    """Days since the purchase-order date when a blue row still has no ack.
+    """Days since the vendor was emailed, when a blue row still has no ack.
 
-    ``today`` must be after the order date plus three days. Ignored rows,
-    on-hold rows, and "no ack needed" rows are not overdue.
+    Unsent purchase orders are not reminded. The three days start at
+    ``sent_at`` (the email, or the date a person entered), not the PO date.
     """
-    if link.get("ignored") or ack_is_held(link.get("ack_hold")):
+    if link.get("ignored") or ack_is_held(link.get("ack_hold")) or not link.get("po_sent"):
         return None
-    ordered = _as_date(link.get("po_order_date") or link.get("po_date"))
-    if ordered is None or today <= ordered + timedelta(days=GRACE_DAYS):
+    sent_on = _as_date(link.get("sent_at") or link.get("email_sent_at") or link.get("po_sent_on"))
+    if sent_on is None or today <= sent_on + timedelta(days=GRACE_DAYS):
         return None
     if _has_ack(link):
         return None
     colour, _badges = classify_row(
         stock=str(link.get("stock") or "none"),
         has_po=True,
-        sent=bool(link.get("po_sent")),
+        sent=True,
         received=str(link.get("received_status") or "") == "Received",
         upwardor=bool(link.get("upwardor")),
         packing_slip_in=bool(link.get("packing_slip_in")),
+        receiving=str(link.get("po_status") or "").strip().lower() == "released",
+        partial=str(link.get("received_status") or "") == "Partial",
     )
     if colour != "blue":
         return None
-    return (today - ordered).days
+    return (today - sent_on).days
 
 
 _NOT_AN_ACK = {"pending", "—", "-", "none", "n/a", "na", "tbd", "no ack"}
@@ -441,6 +443,9 @@ def _link_payload(link: OrderBoardPoLink, order, stock: str) -> dict:
         "ack_override": link.ack_override,
         "vendor_ack": link.vendor_ack,
         "po_order_date": link.po_order_date,
+        "po_sent_on": link.po_sent_on,
+        "email_sent_at": link.email_sent_at,
+        "po_status": link.po_status,
         "stock": stock,
         "tpl_stock": link.tpl_stock,
         "item_summary": link.item_summary,
@@ -479,12 +484,125 @@ def po_numbers_in(text: str) -> list:
     return found
 
 
+def is_placeholder_ack(value) -> bool:
+    text = str(value or "").strip().lower()
+    return text in _NOT_AN_ACK or text in {"ack: pending", "ack pending"}
+
+
+def is_ack_number(value) -> bool:
+    """A vendor order number, not a sentence and not the word pending."""
+    text = str(value or "").strip()
+    if not text or is_placeholder_ack(text):
+        return False
+    if ack_token(text):
+        return True
+    if " by " in text.lower():
+        return False
+    return bool(re.search(r"\d{4,}", text)) and len(text) <= 40
+
+
+def _attachment_names(message: dict) -> list:
+    names = []
+    for item in message.get("attachments") or []:
+        if isinstance(item, str):
+            names.append(item)
+        else:
+            names.append(str(item.get("name") or ""))
+    return [name for name in names if name]
+
+
+def _evidence_lines(message: dict) -> list:
+    subject = str(message.get("subject") or "")
+    body = message.get("bodyPreview") or ""
+    if isinstance(message.get("body"), dict):
+        body = message["body"].get("content") or body
+    lines = [subject]
+    lines.extend(str(body).splitlines())
+    lines.extend(_attachment_names(message))
+    return lines
+
+
+def paired_ack(message: dict, po_number: str) -> Optional[str]:
+    """The ack that belongs to this PO, or '' when the PO is named without one.
+
+    None means this message does not name the purchase order. One S-ORD
+    is not copied onto every PO in the message. It attaches when the PO
+    is the only one named, or the PO and the ack share a line or a filename.
+    """
+    lines = _evidence_lines(message)
+    whole = "\n".join(lines)
+    numbers = po_numbers_in(whole)
+    if po_number not in numbers:
+        return None
+    def tokens(text: str) -> list:
+        found = []
+        for match in re.finditer(r"\bS-?\s*ORD\s*(\d{3,8})\b", text or "", re.IGNORECASE):
+            token = f"S-ORD{match.group(1)}"
+            if token not in found:
+                found.append(token)
+        return found
+    if len(numbers) == 1:
+        found = tokens(whole)
+        return found[0] if found else ""
+    for line in lines:
+        if po_number not in po_numbers_in(line):
+            continue
+        found = tokens(line)
+        if len(po_numbers_in(line)) == 1 and found:
+            return found[0]
+    return ""
+
+
+def slip_evidence(message: dict) -> bool:
+    """A packing slip or pick ticket in the subject or an attachment name.
+
+    The word shipped in the body is not a ship notice. 'not yet shipped'
+    is not one either.
+    """
+    blob = "\n".join([str(message.get("subject") or ""), *_attachment_names(message)])
+    return bool(_SLIP_RE.search(blob))
+
+
+def vendor_send(message: dict, po_number: str) -> Optional[dict]:
+    """An opendc.ca Sent Items message to the vendor that names this PO.
+
+    None when the message does not qualify. The date is the send time.
+    """
+    if paired_ack(message, po_number) is None and po_number not in po_numbers_in("\n".join(_evidence_lines(message))):
+        return None
+    if po_number not in po_numbers_in("\n".join(_evidence_lines(message))):
+        return None
+    sender = _sender(message)
+    folder = str(message.get("folder") or "").lower()
+    if sender and not sender.endswith("@opendc.ca") and not message.get("sent_by_us"):
+        return None
+    if not sender.endswith("@opendc.ca") and "sent" not in folder and not message.get("sent_by_us"):
+        return None
+    recipients = _recipients(message)
+    external = [address for address in recipients if address and not address.endswith("@opendc.ca")]
+    if not external:
+        return None
+    if _self_only(sender, recipients):
+        return None
+    return {
+        "sent_at": _message_time(message),
+        "recipients": ", ".join(external),
+        "web_link": str(message.get("webLink") or message.get("web_link") or ""),
+    }
+
+
+def _self_only(sender: str, recipients: list) -> bool:
+    if sender != MAILBOX or not recipients:
+        return False
+    return all(address == MAILBOX for address in recipients)
+
+
 def message_kind(message: dict, text: str) -> str:
     folder = str(message.get("folder") or "").lower()
     outbound = "sent" in folder
     if outbound and _ACK_RE.search(text) and "could you please send the acknowledgement" in text.lower():
         return "reminder"
-    if _SHIP_RE.search(text):
+    if slip_evidence(message):
         return "packing_slip"
     if _INVOICE_RE.search(text):
         return "invoice"
@@ -648,9 +766,25 @@ def apply_ack_backfill(db: Session, path: Optional[Path] = None) -> dict:
     }
 
 
+def _place_audit_number(link: OrderBoardPoLink, ack: str, ack_on) -> None:
+    """Fill a missing or pending ack. Leave a real staff sentence in place."""
+    if is_ack_number(link.ack_override) and not _same_or_empty_ack(link.ack_override, ack):
+        return
+    current = link.vendor_ack or ""
+    if is_placeholder_ack(current) or not current.strip() or _same_or_empty_ack(current, ack):
+        link.vendor_ack = ack
+        if link.vendor_ack_on is None:
+            link.vendor_ack_on = ack_on
+        if not is_ack_number(link.ack_override):
+            link.ack_source = "audit"
+    elif link.vendor_ack_on is None and _same_or_empty_ack(current, ack):
+        link.vendor_ack_on = ack_on
+    link.updated_at = datetime.utcnow()
+
+
 def _same_or_empty_ack(current: Optional[str], audit: str) -> bool:
     text = (current or "").strip()
-    if not text:
+    if not text or is_placeholder_ack(text):
         return True
     left = ack_token(text) or text.lower()
     right = ack_token(audit) or audit.strip().lower()
@@ -668,21 +802,17 @@ def _apply_audit(db: Session, row: dict, *, kind: str) -> bool:
         .filter(OrderBoardCommunication.message_id == message_id)
         .first()
     )
-    if already is not None:
-        return True
     note = str(row.get("note") or "").strip()
     ack = str(row.get("ack") or "").strip()
     ack_on = parse_date(row.get("ack_on"))
+    if already is not None:
+        if kind == "ack":
+            for link in links:
+                _place_audit_number(link, ack, ack_on)
+        return True
     for link in links:
-        if kind == "ack" and not link.ack_override and _same_or_empty_ack(link.vendor_ack, ack):
-            link.ack_override = ack
-            link.ack_on_override = ack_on
-            link.ack_source = "audit"
-            if not (link.vendor_ack or "").strip():
-                link.vendor_ack = ack
-                link.vendor_ack_on = ack_on
-            elif link.vendor_ack_on is None:
-                link.vendor_ack_on = ack_on
+        if kind == "ack":
+            _place_audit_number(link, ack, ack_on)
         if kind == "hold" and not link.ack_hold:
             link.ack_hold = normalize_ack_hold(row.get("ack_hold"))
         if note and not link.note:
@@ -708,22 +838,98 @@ def _apply_audit(db: Session, row: dict, *, kind: str) -> bool:
 
 
 def _apply_message_to_link(link: OrderBoardPoLink, message: dict, text: str) -> None:
-    kind = message_kind(message, text)
     when = _message_time(message)
-    if kind == "packing_slip":
+    if slip_evidence(message):
         link.packing_slip_in = True
         link.packing_slip = link.packing_slip or "Packing slip in"
-        link.po_sent = True
         if link.shipped_on is None and when is not None:
             link.shipped_on = when.date()
-    if kind == "ack" and not link.ack_override:
-        token = ack_token(text)
-        if token and not link.vendor_ack:
-            link.vendor_ack = token
-            link.vendor_ack_on = when.date() if when else None
-            link.ack_source = "email"
-            link.po_sent = True
+    token = paired_ack(message, link.po_number)
+    if token and not is_ack_number(link.ack_override) and not is_ack_number(link.vendor_ack):
+        link.vendor_ack = token
+        link.vendor_ack_on = when.date() if when else link.vendor_ack_on
+        link.ack_source = "email"
     link.updated_at = datetime.utcnow()
+
+
+def apply_send_state(db: Session, messages: Optional[list] = None) -> dict:
+    """Sent comes from an opendc.ca email to the vendor, or a staff mark.
+
+    Business Central Open does not keep a purchase order sent. A false
+    packing slip from the word shipped is cleared when no slip or pick
+    ticket is on file.
+    """
+    from app.db.models import OrderBoardPoNote
+    sends = {}
+    slips = set()
+
+    def take(message: dict) -> None:
+        for po_number in po_numbers_in("\n".join(_evidence_lines(message))):
+            hit = vendor_send(message, po_number)
+            if hit:
+                current = sends.get(po_number)
+                if current is None or _earlier(hit.get("sent_at"), current.get("sent_at")):
+                    sends[po_number] = hit
+            if slip_evidence(message):
+                slips.add(po_number)
+
+    for message in messages or []:
+        if isinstance(message, dict):
+            take(message)
+    for comm in db.query(OrderBoardCommunication).all():
+        take({
+            "folder": "sentitems" if comm.direction == "outbound" else "inbox",
+            "subject": comm.subject or "",
+            "bodyPreview": comm.snippet or "",
+            "from_address": comm.from_address or "",
+            "to": [part.strip() for part in (comm.to_addresses or "").split(",") if part.strip()],
+            "sentDateTime": comm.occurred_at,
+            "web_link": comm.web_link or "",
+            "attachments": [{"name": name} for name in (comm.attachment_names or "").split(", ") if name],
+        })
+    noted = {}
+    for note in db.query(OrderBoardPoNote).all():
+        status = f"{note.status or ''} {note.colour or ''}".lower()
+        if note.sent or "pack" in status or "purple" in status or "shipped" in status:
+            noted[note.po_number] = note
+    for link in db.query(OrderBoardPoLink).all():
+        note = noted.get(link.po_number)
+        if link.sent_on_locked or (note is not None and note.sent):
+            link.po_sent = True
+            link.sent_on_locked = True
+        else:
+            hit = sends.get(link.po_number)
+            if hit:
+                link.po_sent = True
+                if hit.get("sent_at") is not None:
+                    link.email_sent_at = hit["sent_at"]
+                    link.po_sent_on = hit["sent_at"].date()
+                link.sent_to = hit.get("recipients") or link.sent_to
+                link.sent_message_link = hit.get("web_link") or link.sent_message_link
+            else:
+                link.po_sent = False
+                link.email_sent_at = None
+                link.po_sent_on = None
+                link.sent_to = None
+                link.sent_message_link = None
+        slip_note = note is not None and ("pack" in f"{note.status or ''} {note.colour or ''}".lower() or note.colour == "purple")
+        if link.po_number in slips or slip_note:
+            link.packing_slip_in = True
+            link.packing_slip = link.packing_slip or "Packing slip in"
+        elif link.packing_slip in (None, "", "Packing slip in"):
+            link.packing_slip_in = False
+            if link.packing_slip == "Packing slip in":
+                link.packing_slip = None
+        link.updated_at = datetime.utcnow()
+    return {"sent": len(sends), "slips": len(slips)}
+
+
+def _earlier(left, right) -> bool:
+    if left is None:
+        return False
+    if right is None:
+        return True
+    return left < right
 
 
 def _message_text(message: dict) -> str:

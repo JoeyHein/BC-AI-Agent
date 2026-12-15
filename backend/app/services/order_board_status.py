@@ -7,12 +7,9 @@ Shipped and received status come from line quantities. The header flags
 ``fullyShipped`` and ``fullyReceived`` are wrong often enough on this
 tenant that they are ignored.
 
-A purchase order is sent when Business Central has moved it out of Draft
-(Open or Released), or when a vendor acknowledgement or ship notice shows
-the vendor has the order, or when the portal has any email on file. The
-date column is the purchase-order date only for Open or Released. A mailbox
-timestamp is not used: a 9 December batch email is the only send record on
-some older purchase orders, and that is not the day they were first sent.
+A purchase order is sent only when an opendc.ca mailbox sent it to the
+vendor, or a person marked it sent. Business Central Open is not sent.
+Released means receiving has started. The ack clock starts at that send.
 """
 
 from __future__ import annotations
@@ -51,12 +48,11 @@ LINKING_NOTE = (
 )
 
 SENT_NOTE = (
-    "Sent means the purchase order left Draft (Business Central status Open or Released), "
-    "or a vendor acknowledgement or ship notice shows the vendor has it, "
-    "or the portal has an email on file. "
-    "The date is the purchase order date, and only when status is Open or Released. "
-    "An email alone shows Sent with no date, because a 9 December batch email is the only "
-    "send record on some older purchase orders and is not the original send date."
+    "Sent means an Open Distribution mailbox emailed the purchase order to the vendor, "
+    "or a person marked it sent. Business Central Open is not sent. "
+    "Released means receiving has started. "
+    "The send date is the email time, or the date a person entered. "
+    "The acknowledgement clock starts then. An unsent purchase order stays red and is not reminded."
 )
 
 LEGEND = (
@@ -68,7 +64,7 @@ LEGEND = (
     {
         "colour": "blue",
         "label": "PO sent",
-        "detail": "The purchase order was released, or the vendor has acknowledged it, or an email is on file.",
+        "detail": "Emailed to the vendor, marked sent, or Business Central Released (receiving started).",
     },
     {
         "colour": "purple",
@@ -89,7 +85,6 @@ _LINE_SO_KEYS = (
     "salesOrderNumber",
     "sales_order_no",
 )
-_RELEASED_STATUS = {"open", "released"}
 _CANCELLED = "cancel"
 
 
@@ -239,32 +234,23 @@ def is_upwardor(vendor_number: Any, vendor_name: Any) -> bool:
 
 
 def sent_signal(po: dict) -> dict:
-    """Whether the vendor was asked to fill this purchase order, and the date we will show.
+    """Whether this document already carries an outbound send.
 
-    Returns ``sent``, ``sent_on`` (ISO date or None), and ``source``.
+    Business Central Open is not a send. Released is receiving, not a send.
+    A ``sent_at`` on the document is an email the caller already accepted.
     """
     status = str(po.get("status") or "").strip().lower()
     if _CANCELLED in status:
         return {"sent": False, "sent_on": None, "source": None}
-
-    order_on = parse_date(po.get("orderDate") or po.get("order_date"))
-    released = status in _RELEASED_STATUS
-    vendor_order = str(po.get("vendor_order_no") or po.get("vendorOrderNo") or "").strip()
-    has_ack = bool(vendor_order) or bool(po.get("has_acknowledgement"))
-    notice = str(po.get("ship_notice_status") or "").strip().lower()
-    mail = str(po.get("mail_status") or po.get("supplier_status") or "").strip().lower()
-    shipped = notice == "shipped" or mail == "shipped"
-    emailed = bool(po.get("sent_at") or po.get("emailed_at") or po.get("was_emailed"))
-
-    if released:
-        return {
-            "sent": True,
-            "sent_on": order_on.isoformat() if order_on else None,
-            "source": "bc_order_date",
-        }
-    if has_ack or shipped or emailed:
-        return {"sent": True, "sent_on": None, "source": "sent_date_unknown"}
-    return {"sent": False, "sent_on": None, "source": None}
+    emailed = po.get("sent_at") or po.get("emailed_at") or po.get("was_emailed")
+    if not emailed:
+        return {"sent": False, "sent_on": None, "source": None}
+    sent_on = parse_date(po.get("sent_at") or po.get("emailed_at"))
+    return {
+        "sent": True,
+        "sent_on": sent_on.isoformat() if sent_on else None,
+        "source": "email",
+    }
 
 
 def so_numbers_on_purchase_order(po: dict, id_to_so: Optional[dict] = None) -> list:
@@ -321,6 +307,8 @@ def classify_row(
     received: bool,
     upwardor: bool,
     packing_slip_in: bool,
+    receiving: bool = False,
+    partial: bool = False,
 ) -> tuple:
     """Return ``(colour, badges)``.
 
@@ -340,14 +328,21 @@ def classify_row(
     if has_po and received:
         badges.append("Received")
         return "green", badges
-    if has_po and sent and packing_slip_in:
+    if has_po and packing_slip_in:
         badges.append("Upwardor shipped" if upwardor else "Shipped")
         return "purple", badges
+    if has_po and receiving:
+        badges.append("Receiving")
+        if partial:
+            badges.append("Partial receipt")
+        return "blue", badges
     if has_po and sent:
         badges.append("PO sent")
+        if partial:
+            badges.append("Partial receipt")
         return "blue", badges
     if has_po:
-        badges.append("Not sent")
+        badges.append("PO not sent")
         return "red", badges
     badges.append("No purchase order")
     return "red", badges
@@ -362,10 +357,14 @@ def status_label(colour: str, badges: list) -> str:
         return "Stock"
     if colour == "purple":
         return "Shipped"
+    if "Partial receipt" in names:
+        return "Partial"
+    if "Receiving" in names:
+        return "Receiving"
     if colour == "blue":
         return "Sent"
     if "Not sent" in names or "PO not sent" in names:
-        return "Not sent"
+        return "PO not sent"
     return "No PO"
 
 
@@ -445,7 +444,7 @@ def _ack(order: dict, po: Optional[dict], work_descriptions: dict, so: str) -> t
 
 def _sort_key(row: dict) -> tuple:
     label = row.get("status_label") or ""
-    if label in {"No PO", "Not sent"}:
+    if label in {"No PO", "Not sent", "PO not sent"}:
         band = 0
     elif label == "Sent":
         band = 1
@@ -557,6 +556,7 @@ def build_board(
             received = received_label == "Received"
             upwardor = bool(po) and is_upwardor(po.get("vendorNumber") or po.get("vendor_number"), po.get("vendorName") or po.get("vendor_name"))
             slip_in = _packing_slip_in(po, slips)
+            status = str((po or {}).get("status") or "").strip().lower()
             colour, badges = classify_row(
                 stock=stock,
                 has_po=po is not None,
@@ -564,6 +564,8 @@ def build_board(
                 received=received,
                 upwardor=upwardor,
                 packing_slip_in=slip_in,
+                receiving=status == "released",
+                partial=received_label == "Partial",
             )
             if credit and "Credit" not in badges:
                 badges.append("Credit")
@@ -688,6 +690,7 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
             sent = bool(link) and bool(link.get("po_sent"))
             upwardor = bool(link) and bool(link.get("upwardor"))
             slip_in = bool(link) and bool(link.get("packing_slip_in"))
+            status_name = str((link or {}).get("po_status") or "").strip().lower()
             colour, badges = classify_row(
                 stock=stock,
                 has_po=has_po,
@@ -695,6 +698,8 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
                 received=received,
                 upwardor=upwardor,
                 packing_slip_in=slip_in,
+                receiving=status_name == "released",
+                partial=str((link or {}).get("received_status") or "") == "Partial",
             )
             if credit and "Credit" not in badges:
                 badges.append("Credit")
@@ -709,16 +714,24 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
             # Per-link acknowledgement wins over the first S-ORD in the whole
             # Work Description. That first token is the wrong purchase order
             # when one sales order has several.
+            from app.services.order_board_ack import is_ack_number, is_placeholder_ack
             stored_source = str((link or {}).get("ack_source") or "").strip()
-            if override_ack:
-                ack = override_ack
+            comment = ""
+            if override_ack and not is_ack_number(override_ack) and not is_placeholder_ack(override_ack):
+                comment = override_ack
+            if is_ack_number(override_ack):
+                ack = ack_token(override_ack) or override_ack
                 ack_source = stored_source or "staff"
-            elif synced_ack:
-                token = ack_token(synced_ack)
-                ack = token or synced_ack
-                ack_source = stored_source or ("work_description" if token else "vendor_order_no")
-            else:
+            elif is_ack_number(synced_ack):
+                ack = ack_token(synced_ack) or synced_ack
+                ack_source = stored_source or "email"
+            elif is_placeholder_ack(synced_ack) or is_placeholder_ack(override_ack) or not (override_ack or synced_ack):
                 ack, ack_source = resolve_ack("", work, "")
+                if is_placeholder_ack(ack):
+                    ack, ack_source = "", None
+            else:
+                ack = override_ack or synced_ack
+                ack_source = stored_source or "staff"
             label = status_label(colour, badges)
             ack_on = (link or {}).get("ack_on_override") or order.get("ack_on_override") or (link or {}).get("vendor_ack_on")
             from app.services.order_board_ack import ack_overdue_days, edmonton_today
@@ -733,7 +746,8 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
                     "packing_slip_in": slip_in,
                     "ack_override": override_ack,
                     "vendor_ack": ack,
-                    "po_order_date": link.get("po_order_date") or link.get("po_date"),
+                    "po_sent_on": link.get("po_sent_on"),
+                    "email_sent_at": link.get("email_sent_at"),
                     "stock": stock,
                 }, edmonton_today(generated_at))
             expected = (link or {}).get("expected_override") or order.get("expected_override") or (link or {}).get("expected_on")
@@ -756,6 +770,7 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
                 "vendor_ack": ack,
                 "vendor_ack_source": ack_source,
                 "vendor_ack_on": _as_iso(ack_on),
+                "ack_comment": comment,
                 "ack_overdue": overdue_days is not None,
                 "ack_overdue_days": overdue_days,
                 "ack_reminder_on": _as_iso((link or {}).get("ack_reminder_on")),

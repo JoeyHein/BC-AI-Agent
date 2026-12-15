@@ -106,24 +106,26 @@ class TestMailAndSync:
             "bodyPreview": "Please proceed",
             "sentDateTime": "2026-12-09T15:00:00Z",
             "from_address": "joey@opendc.ca",
+            "toRecipients": [{"emailAddress": {"address": "mpadda@upwardor.com"}}],
         }])
         slot = found["1136"]
         assert slot["po_sent"] is True
         assert slot["email_sent_at"] == datetime(2026, 12, 9, 15, 0)
-        assert "po_sent_on" not in slot
+        assert slot["po_sent_on"] == datetime(2026, 12, 9).date()
+        assert slot["sent_to"] == "mpadda@upwardor.com"
 
     def test_ack_and_packing_slip_from_the_inbox(self):
         found = scan_messages([{
             "folder": "inbox",
-            "subject": "Acknowledgement S-ORD 44120 for PO-001136",
-            "bodyPreview": "Packing slip attached. Shipped.",
+            "subject": "Packing slip S-ORD 44120 for PO-001136",
+            "bodyPreview": "not yet shipped, slip attached",
             "receivedDateTime": "2026-12-10T12:00:00Z",
             "from_address": "mpadda@upwardor.com",
         }])
         slot = found["1136"]
-        assert slot["vendor_ack"] == "S-ORD 44120"
+        assert slot["vendor_ack"] == "S-ORD44120"
         assert slot["packing_slip_in"] is True
-        assert slot["po_sent"] is True
+        assert slot.get("po_sent") is not True
 
     def test_sync_is_idempotent_and_keeps_staff_edits(self, db):
         db.add(OrderBoardOverride(so_number="SO-001410", stock="partial", note="Tracks only"))
@@ -169,6 +171,7 @@ class TestMailAndSync:
             "bodyPreview": "",
             "sentDateTime": "2026-12-09T15:00:00Z",
             "from_address": "joey@opendc.ca",
+            "toRecipients": [{"emailAddress": {"address": "mpadda@upwardor.com"}}],
         }]
         apply_snapshot(
             db,
@@ -181,8 +184,9 @@ class TestMailAndSync:
         )
         link = db.query(OrderBoardPoLink).one()
         assert link.po_sent is True
-        assert link.po_sent_on is None
+        assert link.po_sent_on.isoformat() == "2026-12-09"
         assert link.email_sent_at == datetime(2026, 12, 9, 15, 0)
+        assert link.sent_to == "mpadda@upwardor.com"
         assert link.received_status == "Received"
         board = assemble(db, now=NOW)
         assert board["rows"][0]["colour"] == "green"
@@ -199,11 +203,13 @@ class TestMailAndSync:
                 "subject": "PO-001136",
                 "sentDateTime": "2026-12-09T15:00:00Z",
                 "from_address": "joey@opendc.ca",
+                "toRecipients": [{"emailAddress": {"address": "mpadda@upwardor.com"}}],
             }],
             now=NOW,
         )
         link = db.query(OrderBoardPoLink).one()
-        assert link.po_sent_on.isoformat() == "2026-08-01"
+        assert link.po_sent is True
+        assert link.po_sent_on.isoformat() == "2026-12-09"
         assert link.email_sent_at == datetime(2026, 12, 9, 15, 0)
 
     def test_expected_date_and_staff_ack_survive_the_next_sync(self, db):
@@ -261,7 +267,7 @@ class TestMailAndSync:
         assert row["vendor_ack_on"] == "2026-12-01"
         assert row["expected_on"] == "2027-01-15"
         assert row["po_date"] == "2026-08-01"
-        assert row["status_label"] == "Sent"
+        assert row["status_label"] == "PO not sent"
 
     def test_failed_sync_keeps_the_stored_board_and_is_stale(self, db):
         apply_snapshot(db, [_so()], [], [], {}, [], now=NOW)
@@ -331,7 +337,7 @@ class TestPurchaseOrderMatching:
         assert link.po_number == "PO-001157"
         assert link.origin == "work_description"
         assert link.vendor_ack == "S-ORD117342"
-        assert link.po_sent is True
+        assert link.po_sent is False
         apply_snapshot(db, [_so("SO-001445")], [], [], {"SO-001445": "PO-001157 (Upwardor) Ack: S-ORD117342"}, [], now=NOW)
         assert db.query(OrderBoardPoLink).count() == 1
 
@@ -371,9 +377,9 @@ class TestPurchaseOrderMatching:
         )
         link = db.query(OrderBoardPoLink).one()
         assert link.po_status == "Draft"
-        assert link.po_sent is True
+        assert link.po_sent is False
         assert link.vendor_ack == "S-ORD117322"
-        assert assemble(db, now=NOW)["rows"][0]["colour"] == "blue"
+        assert assemble(db, now=NOW)["rows"][0]["colour"] == "red"
 
     def test_each_work_description_ack_stays_on_its_purchase_order(self, db):
         text = (

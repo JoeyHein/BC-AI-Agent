@@ -8,8 +8,8 @@ mail window did not mention it again.
 
 The mailbox time is stored on ``email_sent_at`` and is not copied into
 ``po_sent_on``. A 9 December batch send is not the original send date.
-``po_sent_on`` is the purchase-order date when Business Central status
-is Open or Released.
+``po_sent_on`` is the email send date, or a date a person entered.
+Business Central Open is not a send.
 """
 
 from __future__ import annotations
@@ -113,34 +113,41 @@ def scan_messages(messages: list) -> dict:
         blob = f"{subject}\n{body}"
         if _self_addressed(message):
             continue
+        from app.services.order_board_ack import paired_ack, po_numbers_in, slip_evidence, vendor_send
         sent_at = _iso_dt(message.get("sentDateTime") or message.get("receivedDateTime"))
         sender = str(
             ((message.get("from") or {}).get("emailAddress") or {}).get("address")
             or message.get("from_address")
             or ""
         ).lower()
-        is_sent = "sent" in folder or sender.endswith("@opendc.ca") or bool(message.get("sent_by_us"))
-        for match in _PO_RE.finditer(blob):
-            key = po_key(f"PO-{match.group(1)}")
+        outbound = "sent" in folder or sender.endswith("@opendc.ca") or bool(message.get("sent_by_us"))
+        names = " ".join(
+            (item.get("name") if isinstance(item, dict) else str(item))
+            for item in (message.get("attachments") or [])
+        )
+        for po_number in po_numbers_in(f"{blob}\n{names}"):
+            key = po_key(po_number)
             if not key:
                 continue
             slot = found.setdefault(key, {})
-            if is_sent and sent_at and (slot.get("email_sent_at") is None or sent_at < slot["email_sent_at"]):
-                slot["email_sent_at"] = sent_at
+            hit = vendor_send(message, po_number)
+            if hit and hit.get("sent_at") and (slot.get("email_sent_at") is None or hit["sent_at"] < slot["email_sent_at"]):
+                slot["email_sent_at"] = hit["sent_at"]
                 slot["po_sent"] = True
-            ack = _ACK_RE.search(blob)
-            if ack and not is_sent:
-                slot["vendor_ack"] = f"S-ORD {ack.group(1)}"
+                slot["po_sent_on"] = hit["sent_at"].date()
+                slot["sent_to"] = hit.get("recipients")
+                slot["sent_message_link"] = hit.get("web_link")
+            token = paired_ack(message, po_number)
+            if token and not outbound:
+                slot["vendor_ack"] = token
                 slot["vendor_ack_on"] = parse_date(sent_at)
                 slot["ack_source"] = "email"
-                slot["po_sent"] = True
-            if not is_sent and _SHIP_RE.search(blob):
+            if slip_evidence(message):
                 slot["packing_slip_in"] = True
                 slot["packing_slip"] = "Packing slip in"
                 slot["shipped_on"] = parse_date(sent_at)
-                slot["po_sent"] = True
             expected = _EXPECT_RE.search(blob)
-            if expected and not is_sent and "expected_on" not in slot:
+            if expected and not outbound and "expected_on" not in slot:
                 slot["expected_on"] = parse_date(expected.group(1))
                 slot["expected_source"] = "vendor"
     return found
@@ -204,7 +211,7 @@ def work_description_links(text: str) -> list:
             continue
         seen.add(po)
         ack = (match.group(3) or "").strip().strip("|").strip()
-        token = ack_token(ack) or ack
+        token = "" if ack.lower() in {"pending", "ack: pending"} else (ack_token(ack) or ack)
         found.append((po, token, (match.group(2) or "").strip()))
     for match in _WD_BARE_RE.finditer(text or ""):
         po = _po_number(match.group(1))
@@ -517,6 +524,12 @@ def _link_facts(po: dict, mail: dict, received_keys: set) -> dict:
     extra = mail.get(key) or {}
     if extra.get("po_sent"):
         facts["po_sent"] = True
+    if extra.get("po_sent_on"):
+        facts["po_sent_on"] = extra["po_sent_on"]
+    if extra.get("sent_to"):
+        facts["sent_to"] = extra["sent_to"]
+    if extra.get("sent_message_link"):
+        facts["sent_message_link"] = extra["sent_message_link"]
     if extra.get("email_sent_at"):
         facts["email_sent_at"] = extra["email_sent_at"]
     if extra.get("vendor_ack") and not facts["vendor_ack"]:
@@ -555,6 +568,10 @@ def _fill_link(row: OrderBoardPoLink, facts: dict, now: datetime) -> None:
         row.po_sent = True
     if facts.get("po_sent_on") and not row.sent_on_locked:
         row.po_sent_on = facts["po_sent_on"]
+    if facts.get("sent_to"):
+        row.sent_to = facts["sent_to"]
+    if facts.get("sent_message_link"):
+        row.sent_message_link = facts["sent_message_link"]
     if facts.get("email_sent_at") and row.email_sent_at is None:
         row.email_sent_at = facts["email_sent_at"]
     if facts.get("item_summary"):
@@ -747,7 +764,6 @@ def apply_snapshot(
             if ack and not current.ack_override and not order_row.ack_override:
                 current.vendor_ack = ack
                 current.ack_source = current.ack_source or "work_description"
-                current.po_sent = True
         if not entries:
             token = ack_token(text)
             only = [
@@ -759,7 +775,6 @@ def apply_snapshot(
             if token and len(only) == 1 and not only[0].ack_override and not order_row.ack_override:
                 only[0].vendor_ack = token
                 only[0].ack_source = only[0].ack_source or "work_description"
-                only[0].po_sent = True
 
     for current in db.query(OrderBoardPoLink).all():
         if current.ignored or current.origin not in {"manual", "work_description"}:
@@ -798,10 +813,11 @@ def apply_snapshot(
     communications = 0
     backfill = None
     try:
-        from app.services.order_board_ack import apply_ack_backfill, record_communications
+        from app.services.order_board_ack import apply_ack_backfill, apply_send_state, record_communications
         db.flush()
         communications = record_communications(db, messages or [])
         backfill = apply_ack_backfill(db)
+        apply_send_state(db, messages or [])
     except Exception as exc:
         logger.warning("Order board communications were not stored: %s", exc)
     db.commit()
@@ -957,23 +973,28 @@ def backfill_sent_search(db: Session, client, now: datetime) -> int:
         except Exception as exc:
             logger.warning("Sent Items search failed for %s: %s", link.po_number, exc)
             continue
-        hit_at = None
+        from app.services.order_board_ack import record_communications, vendor_send
+        found = []
+        best = None
         for message in messages:
-            if _self_addressed(message) or not _outside_recipient(message):
-                continue
-            blob = f"{message.get('subject') or ''}\n{message.get('bodyPreview') or ''}"
-            if link.po_number.lower() not in blob.lower() and po_key(link.po_number) not in blob:
-                continue
-            hit_at = _iso_dt(message.get("sentDateTime"))
-            break
+            message = dict(message)
+            message["folder"] = "sentitems"
+            found.append(message)
+            hit = vendor_send(message, link.po_number)
+            if hit and (best is None or (hit.get("sent_at") and (best.get("sent_at") is None or hit["sent_at"] < best["sent_at"]))):
+                best = hit
+        record_communications(db, found)
         for sibling in links:
-            if sibling.po_number != link.po_number or sibling.ignored:
+            if sibling.po_number != link.po_number or sibling.ignored or sibling.sent_on_locked:
                 continue
             sibling.sent_search_at = now
-            if hit_at is not None:
+            if best is not None:
                 sibling.po_sent = True
-                if sibling.email_sent_at is None:
-                    sibling.email_sent_at = hit_at
+                if best.get("sent_at") is not None:
+                    sibling.email_sent_at = best["sent_at"]
+                    sibling.po_sent_on = best["sent_at"].date()
+                sibling.sent_to = best.get("recipients") or sibling.sent_to
+                sibling.sent_message_link = best.get("web_link") or sibling.sent_message_link
         checked += 1
     db.commit()
     return checked

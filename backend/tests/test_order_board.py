@@ -160,7 +160,8 @@ class TestQuantitiesNotHeaderFlags:
         )
         row = _by_so(board, "SO-001503")
         assert row["received_status"] == "Not received"
-        assert row["colour"] == "blue"
+        assert row["colour"] == "red"
+        assert row["status_label"] == "PO not sent"
 
     def test_received_lines_are_green(self):
         board = build_board(
@@ -256,9 +257,10 @@ class TestLinkingAndRows:
             row = _by_so(board, number)
             assert row["purchase_order"] == "PO-001136"
             assert row["vendor_name"] == "Upwardor"
-            assert row["po_sent"] is True
-            assert row["po_sent_on"] == "2026-10-02"
-            assert row["colour"] == "blue"
+            assert row["po_sent"] is False
+            assert row["po_sent_on"] is None
+            assert row["colour"] == "red"
+            assert row["status_label"] == "PO not sent"
 
     def test_several_purchase_orders_become_several_rows(self):
         board = build_board(
@@ -283,9 +285,10 @@ class TestLinkingAndRows:
         assert board["row_count"] == 2
         assert board["counts_match"] is True
         colours = {row["purchase_order"]: row["colour"] for row in board["rows"]}
-        assert colours == {"PO-001200": "blue", "PO-001201": "red"}
+        assert colours == {"PO-001200": "red", "PO-001201": "red"}
         labels = {row["purchase_order"]: row["status_label"] for row in board["rows"]}
-        assert labels["PO-001201"] == "Not sent"
+        assert labels["PO-001200"] == "PO not sent"
+        assert labels["PO-001201"] == "PO not sent"
 
     def test_special_order_field_and_sales_order_id_link(self):
         order = _so("SO-001440")
@@ -307,7 +310,8 @@ class TestLinkingAndRows:
             "description": "No text",
         }])
         board = build_board([_so("SO-001442")], [by_id])
-        assert _by_so(board, "SO-001442")["colour"] == "blue"
+        assert _by_so(board, "SO-001442")["colour"] == "red"
+        assert _by_so(board, "SO-001442")["status_label"] == "PO not sent"
 
     def test_portal_allocation_links_when_the_purchase_order_is_open(self):
         board = build_board(
@@ -321,7 +325,7 @@ class TestLinkingAndRows:
             extra_po_by_so={"SO-001450": ["PO-001450"]},
         )
         assert _by_so(board, "SO-001450")["colour"] == "red"
-        assert _by_so(board, "SO-001450")["status_label"] == "Not sent"
+        assert _by_so(board, "SO-001450")["status_label"] == "PO not sent"
 
     def test_cancelled_purchase_order_does_not_count_as_linked(self):
         board = build_board(
@@ -365,9 +369,8 @@ class TestLinkingAndRows:
         row = _by_so(fallback, "SO-001461")
         assert row["vendor_ack"] == "S-ORD 77"
         assert row["vendor_ack_source"] == "vendor_order_no"
-        assert row["po_sent"] is True
-        assert row["po_sent_on"] is None
-        assert row["colour"] == "blue"
+        assert row["po_sent"] is False
+        assert row["colour"] == "red"
 
 
 class TestSentDateAndColour:
@@ -384,10 +387,9 @@ class TestSentDateAndColour:
         )
         row = _by_so(board, "SO-001470")
         assert row["po_sent"] is True
-        assert row["po_sent_on"] is None
-        assert row["po_sent_source"] == "sent_date_unknown"
+        assert row["po_sent_on"] == "2026-12-09"
+        assert row["po_sent_source"] == "email"
         assert row["colour"] == "blue"
-        assert "2026-12-09" not in str(row["po_sent_on"])
 
     def test_open_status_uses_the_purchase_order_date_not_the_email(self):
         board = build_board(
@@ -401,8 +403,9 @@ class TestSentDateAndColour:
             )],
         )
         row = _by_so(board, "SO-001471")
-        assert row["po_sent_on"] == "2026-08-01"
-        assert row["po_sent_source"] == "bc_order_date"
+        assert row["po_sent_on"] == "2026-12-09"
+        assert row["po_sent_source"] == "email"
+        assert row["colour"] == "blue"
 
     def test_draft_with_no_evidence_is_the_unsent_highlight(self):
         board = build_board(
@@ -415,9 +418,9 @@ class TestSentDateAndColour:
         )
         row = _by_so(board, "SO-001472")
         assert row["colour"] == "red"
-        assert row["status_label"] == "Not sent"
+        assert row["status_label"] == "PO not sent"
         assert row["po_sent"] is False
-        assert "Not sent" in row["badges"]
+        assert "PO not sent" in row["badges"]
 
     def test_upwardor_shipped_with_a_packing_slip_is_purple(self):
         board = build_board(
@@ -444,7 +447,8 @@ class TestSentDateAndColour:
                 purchaseOrderLines=[{"description": "SO-001474", "lineType": "Item", "quantity": 1, "receivedQuantity": 0}],
             )],
         )
-        assert _by_so(board, "SO-001474")["colour"] == "blue"
+        assert _by_so(board, "SO-001474")["colour"] == "red"
+        assert _by_so(board, "SO-001474")["status_label"] == "PO not sent"
 
 
 class TestStockOverrides:
@@ -475,7 +479,7 @@ class TestStockOverrides:
     def test_part_from_stock_with_a_sent_purchase_order_is_blue(self):
         board = build_board(
             [_so("SO-001410")],
-            [_po("PO-001410", status="Open", purchaseOrderLines=[{
+            [_po("PO-001410", status="Open", sent_at="2026-11-02", purchaseOrderLines=[{
                 "description": "Tracks for SO-001410",
                 "lineType": "Item",
                 "quantity": 1,
@@ -501,7 +505,7 @@ class TestStockOverrides:
                 "quantity": 1,
                 "receivedQuantity": 0,
             }]),
-             _po("PO-000013", status="Open", orderDate="2025-01-02", purchaseOrderLines=[{
+             _po("PO-000013", status="Open", orderDate="2025-01-02", sent_at="2025-01-03", purchaseOrderLines=[{
                 "description": "SO-000013",
                 "lineType": "Item",
                 "quantity": 1,
@@ -526,7 +530,7 @@ class TestWallLayout:
                 _so("SO-001400"),
             ],
             [
-                _po("PO-001421", status="Open", purchaseOrderLines=[{
+                _po("PO-001421", status="Open", sent_at="2026-10-02", purchaseOrderLines=[{
                     "description": "SO-001421",
                     "lineType": "Item",
                     "quantity": 1,
@@ -552,7 +556,7 @@ class TestWallLayout:
         assert "SO-001375" in tv["finished_sales_orders"]
         assert "SO-001400" not in tv["finished_sales_orders"]
         assert any(row["sales_order"] == "SO-001410" and row["colour"] == "red" for row in tv["problems"])
-        assert any(row["sales_order"] == "SO-001400" and row["status_label"] == "Not sent" for row in tv["problems"])
+        assert any(row["sales_order"] == "SO-001400" and row["status_label"] == "PO not sent" for row in tv["problems"])
         assert any(row["sales_order"] == "SO-001421" for row in tv["moving"])
         assert all(row["colour"] != "green" for row in tv["problems"] + tv["moving"])
         shown = {row["sales_order"] for row in tv["problems"] + tv["moving"]}
