@@ -364,6 +364,7 @@ export default function OrderBoard() {
       <WarningPanel warnings={board.warnings} />
       <Scorecard cards={board.scorecard} />
       <ShipSchedule items={board.ship_schedule} />
+      <SlipDraft draft={board.packing_slip_draft} />
       <Legend legend={board.legend} counts={board.colour_counts} />
       <div className="flex flex-wrap gap-3">
         <label className="text-sm text-gray-600">
@@ -585,6 +586,17 @@ function noteText(row) {
   if (row.note) parts.push(row.note)
   if (row.work_description && row.work_description !== row.vendor_ack) parts.push(row.work_description)
   return parts.join(' · ')
+}
+
+function SlipDraft({ draft }) {
+  if (!draft || !draft.line_count) return null
+  return (
+    <section className="rounded-lg border border-gray-200 bg-white px-4 py-3">
+      <h2 className="text-sm font-semibold text-gray-900">Friday packing slips</h2>
+      <p className="mt-1 text-xs text-gray-500">Draft only. Nothing is emailed from this board.</p>
+      <pre className="mt-2 whitespace-pre-wrap text-sm text-gray-800">{draft.body}</pre>
+    </section>
+  )
 }
 
 function ShipSchedule({ items }) {

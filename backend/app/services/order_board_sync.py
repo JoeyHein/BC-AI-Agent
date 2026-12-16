@@ -176,6 +176,19 @@ def scan_messages(messages: list) -> dict:
             if expected and not is_sent and "expected_on" not in slot:
                 slot["expected_on"] = parse_date(expected.group(1))
                 slot["expected_source"] = "vendor"
+        if not is_sent:
+            from app.services.order_board_packing import parse_upwardor_packing_slip
+            parsed = parse_upwardor_packing_slip(str(message.get("pdf_text") or ""))
+            if parsed["shipped"]:
+                for number in parsed["purchase_orders"]:
+                    key = po_key(number)
+                    if not key:
+                        continue
+                    slot = found.setdefault(key, {})
+                    slot["packing_slip_in"] = True
+                    slot["packing_slip"] = "Packing slip in"
+                    slot["shipped_on"] = parse_date(sent_at)
+                    slot["po_sent"] = True
     return found
 
 
