@@ -394,8 +394,10 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
         })
     generated = now or datetime.now(timezone.utc)
     board = board_from_records(orders, links, generated_at=generated)
+    from app.services.order_board_scorecard import vendor_scorecard
     from app.services.order_board_warnings import data_warnings
     board["warnings"] = data_warnings(board.get("rows") or [], today=generated.date())
+    board["scorecard"] = vendor_scorecard(board.get("rows") or [], today=generated.date())
     board["sync"] = sync_status(db, moment)
     board["read_only_business_central"] = True
     board["source"] = "portal"
