@@ -392,7 +392,10 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
             "shipped_on": row.shipped_on,
             "ack_reminder_on": last_reminder.get(row.po_number),
         })
-    board = board_from_records(orders, links, generated_at=now or datetime.now(timezone.utc))
+    generated = now or datetime.now(timezone.utc)
+    board = board_from_records(orders, links, generated_at=generated)
+    from app.services.order_board_warnings import data_warnings
+    board["warnings"] = data_warnings(board.get("rows") or [], today=generated.date())
     board["sync"] = sync_status(db, moment)
     board["read_only_business_central"] = True
     board["source"] = "portal"
