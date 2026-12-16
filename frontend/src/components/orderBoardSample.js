@@ -291,6 +291,17 @@ export function buildSampleBoard() {
       body: 'PO-001059  SO-001410  Jayco',
       line_count: 1,
     },
+    ship_notices: [
+      {
+        status: 'draft',
+        sent: false,
+        sales_order: 'SO-001410',
+        customer_name: 'Jayco',
+        purchase_order: 'PO-001059',
+        subject: 'Your order SO-001410 has shipped',
+        body: 'Hello Jayco,\n\nYour order SO-001410 has shipped (purchase order PO-001059).\n',
+      },
+    ],
     sent_note: 'The send date is the purchase order date when Business Central status is Open. A 9 December batch email is not shown as the send date.',
     legend: [
       { colour: 'red', label: 'No PO or not sent', detail: 'Nothing is ordered, or the purchase order has not been sent.' },
