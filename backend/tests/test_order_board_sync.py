@@ -125,6 +125,58 @@ class TestMailAndSync:
         assert slot["packing_slip_in"] is True
         assert slot["po_sent"] is True
 
+    def test_one_ack_is_not_copied_onto_every_purchase_order(self):
+        found = scan_messages([{
+            "folder": "inbox",
+            "subject": "Acknowledgements",
+            "bodyPreview": "PO-001103 S-ORD117036\nPO-001104 S-ORD117035",
+            "receivedDateTime": "2026-11-19T12:00:00Z",
+            "from_address": "mpadda@upwardor.com",
+        }])
+        assert found["1103"]["vendor_ack"] == "S-ORD 117036"
+        assert found["1104"]["vendor_ack"] == "S-ORD 117035"
+
+    def test_an_unpaired_ack_is_not_stamped_on_every_purchase_order(self):
+        found = scan_messages([{
+            "folder": "inbox",
+            "subject": "PO-001103 and PO-001104",
+            "bodyPreview": "S-ORD117036",
+            "receivedDateTime": "2026-11-19T12:00:00Z",
+            "from_address": "mpadda@upwardor.com",
+        }])
+        assert "vendor_ack" not in found.get("1103", {})
+        assert "vendor_ack" not in found.get("1104", {})
+
+    def test_not_yet_shipped_is_not_a_packing_slip(self):
+        found = scan_messages([{
+            "folder": "inbox",
+            "subject": "PO-001136",
+            "bodyPreview": "This order is not yet shipped.",
+            "receivedDateTime": "2026-12-10T12:00:00Z",
+            "from_address": "mpadda@upwardor.com",
+        }])
+        assert found["1136"].get("packing_slip_in") is not True
+
+    def test_a_shipping_notice_is_a_real_ship_signal(self):
+        found = scan_messages([{
+            "folder": "inbox",
+            "subject": "Shipping notice PO-001136",
+            "bodyPreview": "Left the dock.",
+            "receivedDateTime": "2026-12-10T12:00:00Z",
+            "from_address": "mpadda@upwardor.com",
+        }])
+        assert found["1136"]["packing_slip_in"] is True
+
+    def test_on_hold_shows_on_the_board_and_is_not_overdue(self, db):
+        apply_snapshot(db, [_so()], [_po(status="Open")], [], {}, [], now=NOW)
+        link = db.query(OrderBoardPoLink).one()
+        link.ack_hold = "on_hold"
+        db.commit()
+        row = assemble(db, now=NOW)["rows"][0]
+        assert row["status_label"] == "On hold"
+        assert row["colour"] == "blue"
+        assert row["ack_overdue"] is False
+
     def test_sync_is_idempotent_and_keeps_staff_edits(self, db):
         db.add(OrderBoardOverride(so_number="SO-001410", stock="partial", note="Tracks only"))
         db.commit()
