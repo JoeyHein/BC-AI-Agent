@@ -366,6 +366,7 @@ export default function OrderBoard() {
       <ShipSchedule items={board.ship_schedule} />
       <SlipDraft draft={board.packing_slip_draft} />
       <ShipNotices notices={board.ship_notices} />
+      <DriftReport drift={board.drift} />
       <Legend legend={board.legend} counts={board.colour_counts} />
       <div className="flex flex-wrap gap-3">
         <label className="text-sm text-gray-600">
@@ -587,6 +588,28 @@ function noteText(row) {
   if (row.note) parts.push(row.note)
   if (row.work_description && row.work_description !== row.vendor_ack) parts.push(row.work_description)
   return parts.join(' · ')
+}
+
+function DriftReport({ drift }) {
+  if (!drift) return null
+  return (
+    <section className="rounded-lg border border-gray-200 bg-white px-4 py-3">
+      <h2 className="text-sm font-semibold text-gray-900">Excel drift</h2>
+      {!drift.snapshot ? (
+        <p className="mt-1 text-sm text-gray-600">No Excel snapshot yet. The Excel import is unchanged.</p>
+      ) : drift.mismatch_count === 0 ? (
+        <p className="mt-1 text-sm text-gray-600">The snapshot matches the board.</p>
+      ) : (
+        <ul className="mt-2 space-y-1 text-sm text-gray-800">
+          {drift.mismatches.slice(0, 8).map((row) => (
+            <li key={`${row.kind}|${row.sales_order}|${row.purchase_order}`}>
+              {row.sales_order} {row.purchase_order} · {row.kind === 'colour' ? `Excel ${row.excel_colour}, board ${row.board_colour}` : row.kind.replaceAll('_', ' ')}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
 }
 
 function ShipNotices({ notices }) {
