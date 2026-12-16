@@ -35,6 +35,10 @@ def _load(raw):
 
 def upgrade() -> None:
     conn = op.get_bind()
+    # Customer-profile migration tests stamp an older revision on a database
+    # that never created staff service keys, then upgrade to head.
+    if not sa.inspect(conn).has_table("staff_service_keys"):
+        return
     rows = conn.execute(sa.text("SELECT id, scopes, status FROM staff_service_keys")).fetchall()
     stmt = sa.text("UPDATE staff_service_keys SET scopes = :scopes WHERE id = :id").bindparams(
         sa.bindparam("scopes", type_=sa.JSON()),
@@ -50,6 +54,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
+    if not sa.inspect(conn).has_table("staff_service_keys"):
+        return
     rows = conn.execute(sa.text("SELECT id, scopes FROM staff_service_keys")).fetchall()
     stmt = sa.text("UPDATE staff_service_keys SET scopes = :scopes WHERE id = :id").bindparams(
         sa.bindparam("scopes", type_=sa.JSON()),
