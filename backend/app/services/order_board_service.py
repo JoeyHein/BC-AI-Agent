@@ -399,8 +399,10 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
     from app.services.order_board_warnings import data_warnings
     board["warnings"] = data_warnings(board.get("rows") or [], today=generated.date())
     board["scorecard"] = vendor_scorecard(board.get("rows") or [], today=generated.date())
+    from app.services.order_board_packing import friday_slip_draft
     from app.services.order_board_schedule import ship_schedule
     board["ship_schedule"] = ship_schedule(board.get("rows") or [])
+    board["packing_slip_draft"] = friday_slip_draft(board.get("rows") or [])
     board["sync"] = sync_status(db, moment)
     board["read_only_business_central"] = True
     board["source"] = "portal"

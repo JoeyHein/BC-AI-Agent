@@ -284,6 +284,13 @@ export function buildSampleBoard() {
       { sales_order: 'SO-001421', purchase_order: 'PO-001136', vendor_name: 'Upwardor', promised_ship_on: '2027-01-04', promised_ship_source: 'ack_plus_3_weeks' },
       { sales_order: 'SO-001422', purchase_order: 'PO-001136', vendor_name: 'Nice', promised_ship_on: '2026-12-18', promised_ship_source: 'vendor' },
     ],
+    packing_slip_draft: {
+      status: 'draft',
+      sent: false,
+      subject: 'Friday packing slips',
+      body: 'PO-001059  SO-001410  Jayco',
+      line_count: 1,
+    },
     sent_note: 'The send date is the purchase order date when Business Central status is Open. A 9 December batch email is not shown as the send date.',
     legend: [
       { colour: 'red', label: 'No PO or not sent', detail: 'Nothing is ordered, or the purchase order has not been sent.' },
