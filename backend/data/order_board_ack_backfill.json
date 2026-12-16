@@ -28,7 +28,9 @@
     {"po_number": "PO-001172", "vendor": "DEK Canada", "ack": "502548-00", "ack_on": "2026-12-15"},
     {"po_number": "PO-001059", "vendor": "Cardinal", "ack": "201042", "ack_on": "2026-12-03"},
     {"po_number": "PO-001139", "vendor": "Nice", "ack": "SO-888714 / SO-888715", "ack_on": "2026-12-04"},
-    {"po_number": "PO-001142", "vendor": "NWD", "ack": "ORD 00147000", "ack_on": "2026-12-07"}
+    {"po_number": "PO-001142", "vendor": "NWD", "ack": "ORD 00147000", "ack_on": "2026-12-07"},
+    {"po_number": "PO-001147", "vendor": "Guardian", "ack": "14060", "ack_on": "2026-12-16", "note": "Guardian SO 14060. Sent Dec 16, 2026 at 7:46 AM MT."},
+    {"po_number": "PO-001158", "vendor": "Upwardor", "ack": "S-ORD117325", "so_number": "SO-001394"}
   ],
   "holds": [
     {"po_number": "PO-001137", "vendor": "Nice", "ack_hold": "on_hold", "note": "Held since Dec 3"},

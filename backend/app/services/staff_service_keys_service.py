@@ -54,9 +54,11 @@ RECEIVE_PO = "purchasing:receive_po"
 # Not part of the automation preset. Creates or extends a BC sales quote
 # with spring component lines. An admin puts this on the quoting bot's key.
 SPRING_QUOTE = "quotes:spring_builder"
-# Not on the automation preset. Lets a script import order-board overrides
-# and patch one sales-order row. Reading the board stays on a staff login
-# or the TV kiosk token.
+# Not on the automation preset. A deploy adds both of these to the
+# active portal key (the one stored as OPENDC_PORTAL_SERVICE_KEY).
+# Read is the board and the communications log. Edit is sync, import,
+# and a patch of one sales-order row. Neither writes Business Central.
+ORDER_BOARD_READ = "order_board:read"
 ORDER_BOARD = "order_board:edit"
 
 # The KPI dashboard reads orders, purchasing, quotes, and inventory.
@@ -74,7 +76,12 @@ AUTOMATION_SCOPES = [
     QUOTES_READ,
 ]
 
-_KNOWN_SCOPES = set(AUTOMATION_SCOPES) | {RELEASE_PO, RECEIVE_PO, SPRING_QUOTE, ORDER_BOARD}
+_KNOWN_SCOPES = set(AUTOMATION_SCOPES) | {
+    RELEASE_PO, RECEIVE_PO, SPRING_QUOTE, ORDER_BOARD_READ, ORDER_BOARD,
+}
+# Added to an active key that already has the automation preset. New
+# automation keys do not receive these unless an admin names them.
+PORTAL_ORDER_BOARD_SCOPES = [ORDER_BOARD_READ, ORDER_BOARD]
 _PRESETS = {"automation": list(AUTOMATION_SCOPES)}
 
 # (method, path regex, scope, extra check)
@@ -192,7 +199,10 @@ _RULES: list[tuple[str, re.Pattern[str], str, Optional[str]]] = [
     # Spring Builder. Not on the automation preset. Preview and commit share
     # this route; commit creates a BC quote, so quotes:read is not enough.
     ("POST", re.compile(r"^/api/spring-builder/quote$"), SPRING_QUOTE, None),
-    # Order-board staff corrections. Not granted by the automation preset.
+    # Order board. Read and edit are separate. Neither is on the automation preset.
+    ("GET", re.compile(r"^/api/order-board$"), ORDER_BOARD_READ, None),
+    ("GET", re.compile(r"^/api/order-board/communications$"), ORDER_BOARD_READ, None),
+    ("POST", re.compile(r"^/api/order-board/sync$"), ORDER_BOARD, None),
     ("POST", re.compile(r"^/api/order-board/import$"), ORDER_BOARD, None),
     ("PATCH", re.compile(r"^/api/order-board/orders/[^/]+$"), ORDER_BOARD, None),
     ("GET", re.compile(r"^/api/metrics/quoting$"), QUOTES_READ, None),
@@ -282,7 +292,10 @@ def normalize_scopes(scopes: Optional[list[str]]) -> list[str]:
         elif name in _KNOWN_SCOPES:
             expanded.append(name)
         else:
-            known = ", ".join(["automation", *AUTOMATION_SCOPES, RELEASE_PO, RECEIVE_PO, SPRING_QUOTE, ORDER_BOARD])
+            known = ", ".join([
+                "automation", *AUTOMATION_SCOPES, RELEASE_PO, RECEIVE_PO,
+                SPRING_QUOTE, ORDER_BOARD_READ, ORDER_BOARD,
+            ])
             raise ValueError(f"Unknown scope '{name}'. Use one of: {known}")
     seen: set[str] = set()
     out: list[str] = []
@@ -293,6 +306,27 @@ def normalize_scopes(scopes: Optional[list[str]]) -> list[str]:
     if not out:
         raise ValueError("Pick at least one scope")
     return out
+
+
+def grant_order_board_scopes(scopes: list) -> Optional[list]:
+    """Return the portal key's scopes with order-board read and edit added.
+
+    A key that does not already hold the automation preset is left alone,
+    and so is a list that already has both order-board scopes. ``None``
+    means nothing to write.
+    """
+    if not isinstance(scopes, list):
+        return None
+    current = [str(item) for item in scopes]
+    if not set(AUTOMATION_SCOPES).issubset(current):
+        return None
+    if all(name in current for name in PORTAL_ORDER_BOARD_SCOPES):
+        return None
+    granted = list(current)
+    for name in PORTAL_ORDER_BOARD_SCOPES:
+        if name not in granted:
+            granted.append(name)
+    return granted
 
 
 def _scopes_of(row: StaffServiceKey) -> set[str]:

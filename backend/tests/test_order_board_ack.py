@@ -267,9 +267,17 @@ class TestCommunicationsAndBackfill:
         payload = json.loads(BACKFILL_PATH.read_text(encoding="utf-8"))
         for index, row in enumerate(payload["acks"] + payload["holds"] + payload["unconfirmed"]):
             _add(db, f"SO-{index}", row["po_number"], vendor_name=row["vendor"], po_sent=True)
+        db.add(OrderBoardOrder(
+            so_number="SO-001394",
+            in_bc=True,
+            shipped_status="Not shipped",
+            credit=False,
+            synced_at=NOW.replace(tzinfo=None),
+        ))
+        db.commit()
         result = apply_ack_backfill(db)
         db.commit()
-        assert result["acks"] == 29
+        assert result["acks"] == 31
         assert result["holds"] == 2
         assert result["unconfirmed"] == ["PO-001121", "PO-001105"]
         known = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001146").one()
@@ -281,6 +289,15 @@ class TestCommunicationsAndBackfill:
         assert "Revised Dec 10" in revised.note
         nice = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001139").one()
         assert nice.ack_override == "SO-888714 / SO-888715"
+        guardian = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001147").one()
+        assert guardian.ack_override == "14060"
+        assert guardian.ack_on_override == date(2026, 12, 16)
+        upwardor = db.query(OrderBoardPoLink).filter(
+            OrderBoardPoLink.po_number == "PO-001158",
+            OrderBoardPoLink.so_number == "SO-001394",
+        ).one()
+        assert upwardor.ack_override == "S-ORD117325"
+        assert upwardor.origin == "manual"
         assert db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001137").one().ack_hold == "on_hold"
         assert db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001027").one().ack_hold == "no_ack"
         missing = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001121").one()

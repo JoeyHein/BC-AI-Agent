@@ -34,6 +34,7 @@ from app.services.staff_service_keys_service import (
     RECEIVE_PO,
     RELEASE_PO,
     ORDER_BOARD,
+    ORDER_BOARD_READ,
     SPRING_QUOTE,
     SERVICE_USER_EMAIL,
     create_key,
@@ -367,8 +368,9 @@ class TestBcReadAllowlist:
                 scopes.add(RECEIVE_PO)
             if "/spring-builder/" in path:
                 scopes.add(SPRING_QUOTE)
-            if path.startswith("/api/order-board/"):
+            if path.startswith("/api/order-board"):
                 scopes.add(ORDER_BOARD)
+                scopes.add(ORDER_BOARD_READ)
             ok, reason = route_allowed(method, path, body, scopes)
             assert ok, (method, path, reason)
         for method, path in denied:

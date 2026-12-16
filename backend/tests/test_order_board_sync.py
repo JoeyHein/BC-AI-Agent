@@ -481,12 +481,55 @@ class TestPurchaseOrderMatching:
         assert stored == [] or all(row.ignored for row in stored)
 
     def test_order_board_scope_can_import_and_is_not_on_the_automation_preset(self):
-        from app.services.staff_service_keys_service import AUTOMATION_SCOPES, route_allowed
-        allowed, _reason = route_allowed("POST", "/api/order-board/import", b"{}", {"order_board:edit"})
-        assert allowed is True
-        patch, _reason = route_allowed(
-            "PATCH", "/api/order-board/orders/SO-001241", b"{}", {"order_board:edit"}
+        from app.services.staff_service_keys_service import (
+            AUTOMATION_SCOPES,
+            grant_order_board_scopes,
+            route_allowed,
         )
+        read = {"order_board:read"}
+        edit = {"order_board:edit"}
+        assert route_allowed("GET", "/api/order-board", b"", read)[0] is True
+        assert route_allowed("GET", "/api/order-board/communications", b"", read)[0] is True
+        assert route_allowed("POST", "/api/order-board/sync", b"", edit)[0] is True
+        assert route_allowed("POST", "/api/order-board/import", b"", edit)[0] is True
+        patch, reason = route_allowed("PATCH", "/api/order-board/orders/SO-001241", b"{}", edit)
         assert patch is True
-        denied, _reason = route_allowed("POST", "/api/order-board/import", b"{}", set(AUTOMATION_SCOPES))
-        assert denied is False
+        assert route_allowed("POST", "/api/order-board/sync", b"", read)[1] == (
+            "This service key does not include permission for this route."
+        )
+        for method, path in (
+            ("GET", "/api/order-board"),
+            ("GET", "/api/order-board/communications"),
+            ("POST", "/api/order-board/sync"),
+            ("POST", "/api/order-board/import"),
+            ("PATCH", "/api/order-board/orders/SO-001437"),
+        ):
+            denied, _reason = route_allowed(method, path, b"{}", set(AUTOMATION_SCOPES))
+            assert denied is False
+        portal = grant_order_board_scopes(list(AUTOMATION_SCOPES))
+        assert portal is not None
+        assert "order_board:read" in portal
+        assert "order_board:edit" in portal
+        assert grant_order_board_scopes(["orders:read"]) is None
+        assert grant_order_board_scopes(portal) is None
+
+    def test_stock_overrides_file_marks_guardian_3pl_and_ignores_horizon_pos(self, db):
+        result = import_overrides(db, {
+            "stock": {"SO-001437": "Guardian 3PL stock in Redcliff"},
+            "links": {"SO-001437": ["PO-001174"]},
+            "ignore_pos": {"SO-001429": ["PO-001146", "1163", "PO-1175"]},
+        })
+        assert result["manual_links"] == 1
+        stock = db.query(OrderBoardOverride).filter(OrderBoardOverride.so_number == "SO-001437").one()
+        assert stock.stock == "none"
+        assert "3PL" in stock.note
+        guardian = db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == "PO-001174").one()
+        assert guardian.tpl_stock is True
+        hidden = {
+            row.po_number
+            for row in db.query(OrderBoardPoLink).filter(
+                OrderBoardPoLink.so_number == "SO-001429",
+                OrderBoardPoLink.ignored.is_(True),
+            ).all()
+        }
+        assert hidden == {"PO-001146", "PO-001163", "PO-001175"}
