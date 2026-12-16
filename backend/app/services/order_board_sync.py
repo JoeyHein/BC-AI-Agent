@@ -146,6 +146,11 @@ def scan_messages(messages: list) -> dict:
     return found
 
 
+def _is_tpl_text(value: str) -> bool:
+    """Guardian 3PL stock in Redcliff is not Open Distribution warehouse stock."""
+    return bool(re.search(r"\b3\s*pl\b|redcliff", value or "", re.IGNORECASE))
+
+
 def _po_number(raw: str) -> str:
     key = po_key(raw)
     if not key:
@@ -234,8 +239,25 @@ def _excel_orders(payload: dict) -> tuple:
         row = slot(raw)
         if not row:
             continue
-        row["stock"] = "full"
-        row["note"] = str(text or "").strip()
+        if isinstance(text, dict):
+            note = str(text.get("note") or text.get("stock") or "").strip()
+            supplied = str(text.get("stock") or "").strip().lower()
+            row["note"] = note or supplied
+            row["tpl_stock"] = bool(text.get("tpl_stock")) or _is_tpl_text(row["note"])
+            if row["tpl_stock"]:
+                row["stock"] = "none"
+            elif supplied in ("full", "partial", "none"):
+                row["stock"] = supplied
+            else:
+                row["stock"] = "full"
+            continue
+        note = str(text or "").strip()
+        row["note"] = note
+        if _is_tpl_text(note):
+            row["stock"] = "none"
+            row["tpl_stock"] = True
+        else:
+            row["stock"] = "full"
     for raw, body in (payload.get("so_status") or {}).items():
         row = slot(raw)
         if not row or not isinstance(body, dict):
@@ -245,8 +267,11 @@ def _excel_orders(payload: dict) -> tuple:
         note = str(body.get("note") or "").strip()
         extra = " — ".join(part for part in (f"[{colour}] {status}".strip(), note) if part)
         row["note"] = " ".join(part for part in (row.get("note"), extra) if part).strip()
-        if colour == "green" and "needs po" not in status.lower():
+        if colour == "green" and "needs po" not in status.lower() and not _is_tpl_text(extra):
             row["stock"] = "full"
+        if _is_tpl_text(extra):
+            row["tpl_stock"] = True
+            row["stock"] = "none"
     for raw, numbers in (payload.get("links") or {}).items():
         row = slot(raw)
         if not row:
@@ -340,6 +365,11 @@ def import_overrides(db: Session, payload: dict, *, overwrite: bool = False) -> 
                     tpl_stock=bool(link.get("tpl_stock")),
                 )
             links += 1
+        if body.get("tpl_stock"):
+            db.flush()
+            for link_row in db.query(OrderBoardPoLink).filter(OrderBoardPoLink.so_number == so).all():
+                link_row.tpl_stock = True
+                link_row.updated_at = datetime.utcnow()
     noted = _store_po_notes(db, po_notes)
     hidden = None
     if "ignored_pos_global" in payload:

@@ -21,8 +21,11 @@ from app.api.auth import get_db, require_admin
 from app.db.models import StaffServiceKey, StaffServiceKeyAudit, User
 from app.services.staff_service_keys_service import (
     AUTOMATION_SCOPES,
+    ORDER_BOARD,
+    ORDER_BOARD_READ,
     RECEIVE_PO,
     RELEASE_PO,
+    SPRING_QUOTE,
     create_key,
     revoke_key,
 )
@@ -150,5 +153,5 @@ def list_staff_service_key_scopes(
     return {
         "automation": AUTOMATION_SCOPES,
         "scopes": AUTOMATION_SCOPES,
-        "additional_scopes": [RELEASE_PO, RECEIVE_PO],
+        "additional_scopes": [RELEASE_PO, RECEIVE_PO, SPRING_QUOTE, ORDER_BOARD_READ, ORDER_BOARD],
     }

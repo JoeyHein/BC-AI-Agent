@@ -631,6 +631,7 @@ def apply_ack_backfill(db: Session, path: Optional[Path] = None) -> dict:
     held = 0
     waiting = []
     for row in payload.get("acks") or []:
+        _ensure_backfill_link(db, row)
         if _apply_audit(db, row, kind="ack"):
             applied += 1
         else:
@@ -655,6 +656,35 @@ def _same_or_empty_ack(current: Optional[str], audit: str) -> bool:
     left = ack_token(text) or text.lower()
     right = ack_token(audit) or audit.strip().lower()
     return left == right
+
+
+def _ensure_backfill_link(db: Session, row: dict) -> None:
+    """Link the audit PO to ``so_number`` when that sales order is not linked yet."""
+    so = str(row.get("so_number") or "").strip()
+    po_number = str(row.get("po_number") or "").strip()
+    if not so or not po_number:
+        return
+    from app.services.late_orders import normalize_so
+    so = normalize_so(so)
+    if not so:
+        return
+    order = db.query(OrderBoardOrder).filter(OrderBoardOrder.so_number == so).first()
+    if order is None:
+        return
+    exists = (
+        db.query(OrderBoardPoLink)
+        .filter(OrderBoardPoLink.po_number == po_number, OrderBoardPoLink.so_number == so)
+        .first()
+    )
+    if exists is not None:
+        return
+    db.add(OrderBoardPoLink(
+        so_number=so,
+        po_number=po_number,
+        origin="manual",
+        vendor_name=str(row.get("vendor") or "") or None,
+    ))
+    db.flush()
 
 
 def _apply_audit(db: Session, row: dict, *, kind: str) -> bool:
