@@ -361,6 +361,7 @@ export default function OrderBoard() {
         </div>
       </div>
       {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+      <WarningPanel warnings={board.warnings} />
       <Legend legend={board.legend} counts={board.colour_counts} />
       <div className="flex flex-wrap gap-3">
         <label className="text-sm text-gray-600">
@@ -582,6 +583,25 @@ function noteText(row) {
   if (row.note) parts.push(row.note)
   if (row.work_description && row.work_description !== row.vendor_ack) parts.push(row.work_description)
   return parts.join(' · ')
+}
+
+function WarningPanel({ warnings }) {
+  const items = warnings || []
+  return (
+    <section className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+      <h2 className="text-sm font-semibold text-amber-950">Data looks wrong</h2>
+      {items.length === 0 ? (
+        <p className="mt-1 text-sm text-amber-900">No rows are flagged.</p>
+      ) : (
+        <ul className="mt-2 space-y-1 text-sm text-amber-950">
+          {items.slice(0, 12).map((item) => (
+            <li key={`${item.code}|${item.sales_order}|${item.purchase_order}`}>{item.message}</li>
+          ))}
+          {items.length > 12 && <li>{items.length - 12} more</li>}
+        </ul>
+      )}
+    </section>
+  )
 }
 
 function OrderTable({ rows, dense, editable, saving, onSave, showNotes, openNotes, onToggleNotes, onToggleRow }) {

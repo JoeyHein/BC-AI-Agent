@@ -272,6 +272,10 @@ export function buildSampleBoard() {
     colour_counts: counts,
     sales_order_amount_total: Math.round(amount * 100) / 100,
     linking_note: 'One purchase order can cover several sales orders. PO-001136 is on both SO-001421 and SO-001422.',
+    warnings: [
+      { code: 'never_sent', sales_order: 'SO-001400', purchase_order: 'PO-001401', message: 'PO-001401 exists and has not been sent' },
+      { code: 'ambiguous_po', sales_order: '', purchase_order: 'PO-001136', message: 'PO-001136 is linked to 2 sales orders' },
+    ],
     sent_note: 'The send date is the purchase order date when Business Central status is Open. A 9 December batch email is not shown as the send date.',
     legend: [
       { colour: 'red', label: 'No PO or not sent', detail: 'Nothing is ordered, or the purchase order has not been sent.' },
