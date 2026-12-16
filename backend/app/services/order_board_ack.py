@@ -479,12 +479,65 @@ def po_numbers_in(text: str) -> list:
     return found
 
 
+_SORD_RE = re.compile(r"\bS-?\s*ORD\s*(\d{3,8})\b", re.IGNORECASE)
+_SLIP_RE = re.compile(
+    r"packing\s*slip|pack(?:ing)?\s*list|pick\s*ticket|ship(?:ping|ment)\s+notice",
+    re.IGNORECASE,
+)
+_SLIP_NEG_RE = re.compile(r"\b(?:not\s+yet|not|hasn'?t|has\s+not|no)\b", re.IGNORECASE)
+
+
+def slip_evidence(text: str) -> bool:
+    """A packing slip or a shipping notice. 'not yet shipped' is not one."""
+    blob = text or ""
+    for match in _SLIP_RE.finditer(blob):
+        window = blob[max(0, match.start() - 24):match.start()]
+        if _SLIP_NEG_RE.search(window):
+            continue
+        return True
+    return False
+
+
+def paired_ack(text: str, po_number: str) -> str:
+    """The S-ORD that belongs to this purchase order, or empty.
+
+    One purchase order in the message gets the only S-ORD. Several
+    purchase orders get an S-ORD only when it shares a line or a
+    filename with that purchase order. One S-ORD is not copied onto
+    every purchase order the message names.
+    """
+    blob = text or ""
+    numbers = po_numbers_in(blob)
+    if po_number not in numbers:
+        return ""
+
+    def tokens(chunk: str) -> list:
+        found = []
+        for match in _SORD_RE.finditer(chunk or ""):
+            token = f"S-ORD {match.group(1)}"
+            if token not in found:
+                found.append(token)
+        return found
+
+    if len(numbers) == 1:
+        found = tokens(blob)
+        return found[0] if len(found) == 1 else ""
+    for chunk in re.split(r"[\r\n|]+", blob):
+        named = po_numbers_in(chunk)
+        if po_number not in named or len(named) != 1:
+            continue
+        found = tokens(chunk)
+        if len(found) == 1:
+            return found[0]
+    return ""
+
+
 def message_kind(message: dict, text: str) -> str:
     folder = str(message.get("folder") or "").lower()
     outbound = "sent" in folder
     if outbound and _ACK_RE.search(text) and "could you please send the acknowledgement" in text.lower():
         return "reminder"
-    if _SHIP_RE.search(text):
+    if slip_evidence(text):
         return "packing_slip"
     if _INVOICE_RE.search(text):
         return "invoice"
@@ -747,7 +800,7 @@ def _apply_message_to_link(link: OrderBoardPoLink, message: dict, text: str) -> 
         if link.shipped_on is None and when is not None:
             link.shipped_on = when.date()
     if kind == "ack" and not link.ack_override:
-        token = ack_token(text)
+        token = ack_token(paired_ack(text, link.po_number))
         if token and not link.vendor_ack:
             link.vendor_ack = token
             link.vendor_ack_on = when.date() if when else None
