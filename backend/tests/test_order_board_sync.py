@@ -99,6 +99,26 @@ def db():
 
 
 class TestMailAndSync:
+    def test_body_mention_is_not_the_send_and_a_pdf_name_is(self):
+        body_only = scan_messages([{
+            "folder": "sent",
+            "subject": "Following up",
+            "bodyPreview": "Please see PO-001136",
+            "sentDateTime": "2026-12-09T15:00:00Z",
+            "from_address": "joey@opendc.ca",
+            "toRecipients": [{"emailAddress": {"address": "mpadda@upwardor.com"}}],
+        }])
+        assert "email_sent_at" not in body_only.get("1136", {})
+        named = scan_messages([{
+            "folder": "sent",
+            "subject": "Purchase order",
+            "bodyPreview": "",
+            "attachments": [{"name": "PO-001136.pdf"}],
+            "sentDateTime": "2026-12-16T14:46:00Z",
+            "from_address": "joey@opendc.ca",
+        }])
+        assert named["1136"]["email_sent_at"] == datetime(2026, 12, 16, 14, 46)
+
     def test_batch_email_is_evidence_but_not_the_send_date(self):
         found = scan_messages([{
             "folder": "sent",

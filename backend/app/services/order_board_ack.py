@@ -97,14 +97,16 @@ def ack_is_held(value) -> bool:
 
 
 def ack_overdue_days(link: dict, today: date) -> Optional[int]:
-    """Days since the purchase-order date when a blue row still has no ack.
+    """Days since the outbound PO email when a blue row still has no ack.
 
-    ``today`` must be after the order date plus three days. Ignored rows,
-    on-hold rows, and "no ack needed" rows are not overdue.
+    The clock is that mailbox time. Released status and the Business
+    Central order date do not start it: in this company a purchase order
+    is Released when receiving starts. Ignored, on-hold, and "no ack
+    needed" rows are not overdue.
     """
     if link.get("ignored") or ack_is_held(link.get("ack_hold")):
         return None
-    ordered = _as_date(link.get("po_order_date") or link.get("po_date"))
+    ordered = _as_date(link.get("email_sent_at"))
     if ordered is None or today <= ordered + timedelta(days=GRACE_DAYS):
         return None
     if _has_ack(link):
@@ -441,6 +443,7 @@ def _link_payload(link: OrderBoardPoLink, order, stock: str) -> dict:
         "ack_override": link.ack_override,
         "vendor_ack": link.vendor_ack,
         "po_order_date": link.po_order_date,
+        "email_sent_at": link.email_sent_at,
         "stock": stock,
         "tpl_stock": link.tpl_stock,
         "item_summary": link.item_summary,
