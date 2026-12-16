@@ -755,6 +755,7 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
                 "po_status": (link or {}).get("po_status") or "",
                 "po_sent": sent,
                 "po_sent_on": _as_iso((link or {}).get("po_sent_on")),
+                "email_sent_at": _as_iso((link or {}).get("email_sent_at")),
                 "po_sent_source": "bc_order_date" if (link or {}).get("po_sent_on") else ("sent_date_unknown" if sent else None),
                 "vendor_ack": ack,
                 "vendor_ack_source": ack_source,

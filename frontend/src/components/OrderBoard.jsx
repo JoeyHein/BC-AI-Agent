@@ -362,6 +362,7 @@ export default function OrderBoard() {
       </div>
       {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
       <WarningPanel warnings={board.warnings} />
+      <Scorecard cards={board.scorecard} />
       <Legend legend={board.legend} counts={board.colour_counts} />
       <div className="flex flex-wrap gap-3">
         <label className="text-sm text-gray-600">
@@ -583,6 +584,41 @@ function noteText(row) {
   if (row.note) parts.push(row.note)
   if (row.work_description && row.work_description !== row.vendor_ack) parts.push(row.work_description)
   return parts.join(' · ')
+}
+
+function Scorecard({ cards }) {
+  const items = cards || []
+  if (!items.length) return null
+  return (
+    <section className="rounded-lg border border-gray-200 bg-white px-4 py-3">
+      <h2 className="text-sm font-semibold text-gray-900">Vendor scorecard</h2>
+      <p className="mt-1 text-xs text-gray-500">Ack target is 3 days from the sent email. Upwardor ship target is 3 weeks from the ack.</p>
+      <div className="mt-2 overflow-x-auto">
+        <table className="min-w-full text-left text-sm">
+          <thead className="text-xs uppercase text-gray-500">
+            <tr>
+              <th className="py-1 pr-4">Vendor</th>
+              <th className="py-1 pr-4">Ack median</th>
+              <th className="py-1 pr-4">Late acks</th>
+              <th className="py-1 pr-4">Ship median</th>
+              <th className="py-1">Late ships</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((card) => (
+              <tr key={card.vendor} className="border-t border-gray-100">
+                <td className="py-1 pr-4">{card.vendor}</td>
+                <td className="py-1 pr-4">{card.ack_days_median == null ? '—' : `${card.ack_days_median}d / ${card.ack_target_days}d`}</td>
+                <td className="py-1 pr-4">{card.late_acks}</td>
+                <td className="py-1 pr-4">{card.ship_days_median == null ? '—' : `${card.ship_days_median}d${card.ship_target_days ? ` / ${card.ship_target_days}d` : ''}`}</td>
+                <td className="py-1">{card.late_ships}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
 }
 
 function WarningPanel({ warnings }) {
