@@ -373,6 +373,7 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
             "po_order_date": row.po_order_date,
             "po_sent": row.po_sent,
             "po_sent_on": row.po_sent_on,
+            "email_sent_at": row.email_sent_at,
             "vendor_ack": row.vendor_ack,
             "vendor_ack_on": row.vendor_ack_on,
             "ack_override": row.ack_override,

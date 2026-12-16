@@ -47,6 +47,7 @@ def _blue(**extra):
         "ack_override": "",
         "vendor_ack": "",
         "po_order_date": date(2026, 12, 1),
+        "email_sent_at": datetime(2026, 12, 1, 15, 0),
         "stock": "none",
     }
     payload.update(extra)
@@ -90,6 +91,7 @@ def _add(db, so, po, **kwargs):
         origin="sync",
         po_sent=True,
         po_order_date=date(2026, 12, 1),
+        email_sent_at=datetime(2026, 12, 1, 15, 0),
         vendor_name="Upwardor",
         vendor_number="UPW",
         received_status="Not received",
@@ -112,8 +114,12 @@ CONTACTS = [
 class TestOverdue:
     def test_blue_row_with_no_ack_is_overdue_after_three_days(self):
         assert ack_overdue_days(_blue(), TODAY) == 14
-        assert ack_overdue_days(_blue(po_order_date=date(2026, 12, 12)), TODAY) is None
-        assert ack_overdue_days(_blue(po_order_date=date(2026, 12, 11)), TODAY) == 4
+        assert ack_overdue_days(_blue(email_sent_at=datetime(2026, 12, 12, 8, 0)), TODAY) is None
+        assert ack_overdue_days(_blue(email_sent_at=datetime(2026, 12, 11, 8, 0)), TODAY) == 4
+
+    def test_released_status_and_the_order_date_do_not_start_the_timer(self):
+        stale = _blue(email_sent_at=None, po_order_date=date(2026, 12, 1), po_status="Released")
+        assert ack_overdue_days(stale, TODAY) is None
 
     def test_an_ack_or_a_hold_or_a_green_row_is_not_overdue(self):
         assert ack_overdue_days(_blue(vendor_ack="S-ORD1"), TODAY) is None

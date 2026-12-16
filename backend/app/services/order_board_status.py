@@ -736,6 +736,7 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
                     "ack_override": override_ack,
                     "vendor_ack": ack,
                     "po_order_date": link.get("po_order_date") or link.get("po_date"),
+                    "email_sent_at": link.get("email_sent_at"),
                     "stock": stock,
                 }, edmonton_today(generated_at))
             expected = (link or {}).get("expected_override") or order.get("expected_override") or (link or {}).get("expected_on")
