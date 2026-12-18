@@ -615,15 +615,34 @@ export default function SpringBuilder() {
                     </div>
                   </div>
 
+                  {result.warnings?.filter((w) => w.startsWith('TANDEM')).map((w, i) => (
+                    <div key={`tw-${i}`} className="bg-red-50 border border-red-200 text-red-800 text-xs rounded-lg p-3 font-medium">
+                      {w}
+                    </div>
+                  ))}
+
+                  {result.duplex && (
+                    <div>
+                      <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">
+                        Duplex: {result.duplex.nests} nests ({result.duplex.springs_total} springs){calc.is_tandem ? ' — tandem shaft' : ' — single shaft'}
+                      </h4>
+                      <div className="bg-gray-50 rounded-lg p-3">
+                        <ResultRow label="Outer" value={`${formatWire(result.duplex.outer.wire_diameter)}" × ${coilLabel(result.duplex.outer.coil_diameter)}" × ${result.duplex.outer.length}"`} />
+                        <ResultRow label="Inner" value={`${formatWire(result.duplex.inner.wire_diameter)}" × ${coilLabel(result.duplex.inner.coil_diameter)}" × ${result.duplex.inner.length}"`} />
+                        <ResultRow label="MIP/nest" value={calc.mip_per_nest} />
+                      </div>
+                    </div>
+                  )}
+
                   {/* Spring specs */}
                   <div>
-                    <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Spring</h4>
+                    <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">{result.duplex ? 'Outer spring' : 'Spring'}</h4>
                     <div className="bg-gray-50 rounded-lg p-3">
                       <ResultRow label="Wire" value={formatWire(calc.wire_diameter)} unit='"' />
                       <ResultRow label="I.D." value={coilLabel(calc.coil_diameter)} unit='"' />
                       <ResultRow label="Length" value={calc.length} unit='"' />
                       <ResultRow label="Wire weight" value={calc.wire_lb || calc.weight} unit=' lbs' />
-                      <ResultRow label="Qty" value={calc.spring_quantity} />
+                      <ResultRow label={result.duplex ? 'Qty (outer + inner)' : 'Qty'} value={calc.spring_quantity} />
                       {calc.cable_length && <ResultRow label="Cable Length" value={calc.cable_length} unit='"' />}
                     </div>
                   </div>
