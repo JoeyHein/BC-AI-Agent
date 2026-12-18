@@ -11,6 +11,7 @@ import ServiceKeysSettings from './ServiceKeysSettings'
 import ExternalKeysSettings from './ExternalKeysSettings'
 import ShopTvSettings from './ShopTvSettings'
 import UsersSettings from './UsersSettings'
+import OperatorSizingSettings from './OperatorSizingSettings'
 import { useAuth } from '../../contexts/AuthContext'
 
 const TAB_DEFS = [
@@ -23,6 +24,7 @@ const TAB_DEFS = [
   { id: 'po-agent', name: 'PO Agent', icon: 'currency', view: 'purchase_orders.view', edit: 'purchase_orders.edit' },
   { id: 'email', name: 'Email', icon: 'envelope', view: 'settings.view', edit: 'settings.edit' },
   { id: 'general', name: 'General', icon: 'adjustments', view: 'settings.view', edit: 'settings.edit' },
+  { id: 'operator-sizing', name: 'Operator sizing', icon: 'cog', view: 'settings.view', edit: 'settings.edit' },
   { id: 'users', name: 'Users', icon: 'adjustments', view: 'users.view', edit: 'users.manage' },
   { id: 'service-keys', name: 'Service keys', icon: 'adjustments', view: 'users.manage', edit: 'users.manage' },
   { id: 'shop-tv', name: 'Shop TV', icon: 'adjustments', view: 'users.manage', edit: 'users.manage' },
@@ -125,6 +127,7 @@ function SettingsPage() {
           {activeTab === 'po-agent' && <POAgentDashboard />}
           {activeTab === 'email' && <EmailSettingsTab />}
           {activeTab === 'general' && <GeneralSettings />}
+          {activeTab === 'operator-sizing' && <OperatorSizingSettings />}
           {activeTab === 'users' && <UsersSettings />}
           {activeTab === 'service-keys' && <ServiceKeysSettings />}
           {activeTab === 'external-keys' && <ExternalKeysSettings />}

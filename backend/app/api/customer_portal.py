@@ -1092,6 +1092,11 @@ def _generate_bc_quote_with_items(
         db, bc_customer_id, doors, delivery_type, config_id
     )
 
+    # Same chart as the staff configurator. Customers cannot override it.
+    # Warn mode (the default) records the miss and still builds the quote.
+    from app.services.operator_sizing_service import enforce_operator_sizing
+    operator_sizing_warnings = enforce_operator_sizing(doors, db, override=False)
+
     # Load spring inventory so quotes use the same stocked springs as the specs tab
     spring_inventory = get_bc_spring_inventory()
 
@@ -2037,6 +2042,7 @@ def _generate_bc_quote_with_items(
         "freight": freight_info,
         "escalating_margin": escalating_result,
         "line_map": line_map,
+        "operator_sizing_warnings": operator_sizing_warnings or None,
     }
 
 

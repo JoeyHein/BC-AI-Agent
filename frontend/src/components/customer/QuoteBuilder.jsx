@@ -26,6 +26,7 @@ import {
 } from '../../utils/doorDimensions'
 import { isAluminumDoor } from '../../utils/trackDefaults'
 import { quoteTagName } from '../../utils/quoteTitle'
+import OperatorSelect from '../OperatorSelect'
 
 const STEPS = [
   { id: 'type', title: 'Door Type', description: 'Select door category' },
@@ -2447,19 +2448,6 @@ function WindowsStep({ door, windowInserts, windowInsertsShort, commercialWindow
 
 function HardwareStep({ door, trackOptions, hardwareOptions, operatorOptions, onChange }) {
   const opData = operatorOptions?.[door.doorType] || operatorOptions?.residential || {}
-  const doorHeightInches = door.doorHeight || 0
-  const isOverTenFeetTall = doorHeightInches > 120
-
-  // Filter out chain/belt rail operators for doors over 10' tall (height, not width)
-  const operatorBrands = Object.fromEntries(
-    Object.entries(opData.operators || {}).map(([brand, items]) => [
-      brand,
-      items.map(op => ({
-        ...op,
-        disabled: isOverTenFeetTall && /chain|belt/i.test(op.name),
-      }))
-    ])
-  )
 
   // Filter out chain rail, belt rail, and sprocket accessories (part of operator package)
   const accessoryBrands = Object.fromEntries(
@@ -2468,10 +2456,8 @@ function HardwareStep({ door, trackOptions, hardwareOptions, operatorOptions, on
       items.filter(acc => !/chain rail|belt rail|sprocket/i.test(acc.name))
     ]).filter(([, items]) => items.length > 0)
   )
-  const [expandedBrands, setExpandedBrands] = useState({})
   const [expandedAccBrands, setExpandedAccBrands] = useState({})
 
-  const toggleBrand = (brand) => setExpandedBrands(prev => ({ ...prev, [brand]: !prev[brand] }))
   const toggleAccBrand = (brand) => setExpandedAccBrands(prev => ({ ...prev, [brand]: !prev[brand] }))
 
   const toggleAccessory = (partNumber) => {
@@ -2967,79 +2953,12 @@ function HardwareStep({ door, trackOptions, hardwareOptions, operatorOptions, on
         </div>
       </div>
 
-      {/* Operator */}
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-2">
-          Door Operator (Optional)
-        </label>
-        {isOverTenFeetTall && (
-          <p className="text-xs text-amber-600 mb-2">Chain/belt rail operators are not available for doors over 10' tall.</p>
-        )}
-        {/* No Operator option */}
-        <button
-          onClick={() => onChange({ operator: 'NONE' })}
-          className={`mb-3 w-full p-3 rounded-lg border-2 text-left transition-all ${
-            door.operator === 'NONE' || !door.operator
-              ? 'border-odc-500 bg-blue-50'
-              : 'border-gray-200 hover:border-gray-300'
-          }`}
-        >
-          <h4 className="font-medium text-gray-900">No Operator</h4>
-          <p className="text-xs text-gray-500">Manual operation only</p>
-        </button>
-
-        {/* Operators grouped by brand - collapsible */}
-        {Object.entries(operatorBrands).map(([brand, items]) => {
-          const isExpanded = expandedBrands[brand]
-          const selectedInBrand = items.find(op => op.id === door.operator)
-          return (
-            <div key={brand} className="mb-2">
-              <button
-                onClick={() => toggleBrand(brand)}
-                className={`w-full p-3 rounded-lg border-2 text-left transition-all flex items-center justify-between ${
-                  selectedInBrand ? 'border-odc-500 bg-blue-50' : 'border-gray-200 hover:border-gray-300'
-                }`}
-              >
-                <div>
-                  <h4 className="font-medium text-gray-900 text-sm">{brand}</h4>
-                  {selectedInBrand && (
-                    <p className="text-xs text-odc-600 mt-0.5">{selectedInBrand.name}</p>
-                  )}
-                  {!selectedInBrand && (
-                    <p className="text-xs text-gray-400">{items.length} operators</p>
-                  )}
-                </div>
-                <svg className={`w-5 h-5 text-gray-400 transition-transform ${isExpanded ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                </svg>
-              </button>
-              {isExpanded && (
-                <div className="mt-2 ml-2 grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {items.map((op) => (
-                    <button
-                      key={op.id}
-                      onClick={() => !op.disabled && onChange({ operator: op.id, chainHoist: 'none' })}
-                      disabled={op.disabled}
-                      className={`p-3 rounded-lg border-2 text-left transition-all ${
-                        op.disabled
-                          ? 'border-gray-100 bg-gray-50 opacity-50 cursor-not-allowed'
-                          : door.operator === op.id
-                            ? 'border-odc-500 bg-blue-50'
-                            : 'border-gray-200 hover:border-gray-300'
-                      }`}
-                    >
-                      <h4 className="font-medium text-gray-900 text-sm">{op.name}</h4>
-                      {op.disabled && <p className="mt-0.5 text-xs text-red-500">Not available for doors over 10' wide</p>}
-                      {op.notes && !op.disabled && <p className="mt-0.5 text-xs text-gray-400">{op.notes}</p>}
-                      <p className="mt-0.5 text-xs text-gray-300">{op.partNumber}</p>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
+      <OperatorSelect
+        door={door}
+        operatorOptions={operatorOptions}
+        onChange={onChange}
+        sizeOperators={(body) => customerDoorConfigApi.sizeOperators(body)}
+      />
 
       {/* Manual Chain Hoist — commercial and aluminum, motor-less doors only (1 per door) */}
       {(door.doorType === 'commercial' || door.doorType === 'aluminium') && (door.operator === 'NONE' || !door.operator) && (
