@@ -60,6 +60,13 @@ SPRING_QUOTE = "quotes:spring_builder"
 # and a patch of one sales-order row. Neither writes Business Central.
 ORDER_BOARD_READ = "order_board:read"
 ORDER_BOARD = "order_board:edit"
+# Not on the automation preset. A deploy adds both of these to the
+# active portal key (the one stored as OPENDC_PORTAL_SERVICE_KEY).
+# Read is the Guardian 3PL catalog, on-hand, ledger, reports, and
+# reconciliation. Edit posts movements, counts, and catalog changes.
+# Neither writes Business Central.
+GUARDIAN_INVENTORY_READ = "guardian_inventory:read"
+GUARDIAN_INVENTORY = "guardian_inventory:edit"
 
 # The KPI dashboard reads orders, purchasing, quotes, and inventory.
 # A key needs every one of these. Existing automation keys already have them.
@@ -78,10 +85,12 @@ AUTOMATION_SCOPES = [
 
 _KNOWN_SCOPES = set(AUTOMATION_SCOPES) | {
     RELEASE_PO, RECEIVE_PO, SPRING_QUOTE, ORDER_BOARD_READ, ORDER_BOARD,
+    GUARDIAN_INVENTORY_READ, GUARDIAN_INVENTORY,
 }
 # Added to an active key that already has the automation preset. New
 # automation keys do not receive these unless an admin names them.
 PORTAL_ORDER_BOARD_SCOPES = [ORDER_BOARD_READ, ORDER_BOARD]
+PORTAL_GUARDIAN_INVENTORY_SCOPES = [GUARDIAN_INVENTORY_READ, GUARDIAN_INVENTORY]
 _PRESETS = {"automation": list(AUTOMATION_SCOPES)}
 
 # (method, path regex, scope, extra check)
@@ -205,6 +214,26 @@ _RULES: list[tuple[str, re.Pattern[str], str, Optional[str]]] = [
     ("POST", re.compile(r"^/api/order-board/sync$"), ORDER_BOARD, None),
     ("POST", re.compile(r"^/api/order-board/import$"), ORDER_BOARD, None),
     ("PATCH", re.compile(r"^/api/order-board/orders/[^/]+$"), ORDER_BOARD, None),
+    # Guardian 3PL inventory. Read and edit are separate. Neither writes BC.
+    ("GET", re.compile(r"^/api/guardian-inventory/skus$"), GUARDIAN_INVENTORY_READ, None),
+    ("GET", re.compile(r"^/api/guardian-inventory/on-hand$"), GUARDIAN_INVENTORY_READ, None),
+    ("GET", re.compile(r"^/api/guardian-inventory/dashboard$"), GUARDIAN_INVENTORY_READ, None),
+    ("GET", re.compile(r"^/api/guardian-inventory/ledger$"), GUARDIAN_INVENTORY_READ, None),
+    ("GET", re.compile(r"^/api/guardian-inventory/transfers$"), GUARDIAN_INVENTORY_READ, None),
+    ("GET", re.compile(r"^/api/guardian-inventory/counts/\d+$"), GUARDIAN_INVENTORY_READ, None),
+    ("GET", re.compile(r"^/api/guardian-inventory/reports$"), GUARDIAN_INVENTORY_READ, None),
+    ("GET", re.compile(r"^/api/guardian-inventory/tv-summary$"), GUARDIAN_INVENTORY_READ, None),
+    ("POST", re.compile(r"^/api/guardian-inventory/reconcile$"), GUARDIAN_INVENTORY_READ, None),
+    ("POST", re.compile(r"^/api/guardian-inventory/skus$"), GUARDIAN_INVENTORY, None),
+    ("PATCH", re.compile(r"^/api/guardian-inventory/skus/[^/]+$"), GUARDIAN_INVENTORY, None),
+    ("DELETE", re.compile(r"^/api/guardian-inventory/skus/[^/]+$"), GUARDIAN_INVENTORY, None),
+    ("POST", re.compile(r"^/api/guardian-inventory/skus/import$"), GUARDIAN_INVENTORY, None),
+    ("POST", re.compile(r"^/api/guardian-inventory/skus/sync-from-bc$"), GUARDIAN_INVENTORY, None),
+    ("POST", re.compile(r"^/api/guardian-inventory/movements$"), GUARDIAN_INVENTORY, None),
+    ("POST", re.compile(r"^/api/guardian-inventory/movements/batch$"), GUARDIAN_INVENTORY, None),
+    ("POST", re.compile(r"^/api/guardian-inventory/counts$"), GUARDIAN_INVENTORY, None),
+    ("PUT", re.compile(r"^/api/guardian-inventory/counts/\d+/lines$"), GUARDIAN_INVENTORY, None),
+    ("POST", re.compile(r"^/api/guardian-inventory/counts/\d+/post$"), GUARDIAN_INVENTORY, None),
     ("GET", re.compile(r"^/api/metrics/quoting$"), QUOTES_READ, None),
     # Staff KPI dashboard. GET only. All four read scopes are required.
     ("GET", re.compile(r"^/api/kpi/dashboard$"), ORDERS_READ, "kpi_dashboard"),
@@ -295,6 +324,7 @@ def normalize_scopes(scopes: Optional[list[str]]) -> list[str]:
             known = ", ".join([
                 "automation", *AUTOMATION_SCOPES, RELEASE_PO, RECEIVE_PO,
                 SPRING_QUOTE, ORDER_BOARD_READ, ORDER_BOARD,
+                GUARDIAN_INVENTORY_READ, GUARDIAN_INVENTORY,
             ])
             raise ValueError(f"Unknown scope '{name}'. Use one of: {known}")
     seen: set[str] = set()
@@ -324,6 +354,27 @@ def grant_order_board_scopes(scopes: list) -> Optional[list]:
         return None
     granted = list(current)
     for name in PORTAL_ORDER_BOARD_SCOPES:
+        if name not in granted:
+            granted.append(name)
+    return granted
+
+
+def grant_guardian_inventory_scopes(scopes: list) -> Optional[list]:
+    """Return the portal key's scopes with Guardian inventory read and edit added.
+
+    A key that does not already hold the automation preset is left alone,
+    and so is a list that already has both Guardian inventory scopes.
+    ``None`` means nothing to write.
+    """
+    if not isinstance(scopes, list):
+        return None
+    current = [str(item) for item in scopes]
+    if not set(AUTOMATION_SCOPES).issubset(current):
+        return None
+    if all(name in current for name in PORTAL_GUARDIAN_INVENTORY_SCOPES):
+        return None
+    granted = list(current)
+    for name in PORTAL_GUARDIAN_INVENTORY_SCOPES:
         if name not in granted:
             granted.append(name)
     return granted

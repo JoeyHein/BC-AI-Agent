@@ -968,6 +968,32 @@ export const orderBoardApi = {
   revokeKiosk: (id) => apiClient.post(`/api/order-board/kiosk-tokens/${id}/revoke`),
 }
 
+export const guardianInventoryApi = {
+  dashboard: () => apiClient.get('/api/guardian-inventory/dashboard'),
+  onHand: () => apiClient.get('/api/guardian-inventory/on-hand'),
+  skus: (params = {}) => apiClient.get('/api/guardian-inventory/skus', { params }),
+  createSku: (body) => apiClient.post('/api/guardian-inventory/skus', body),
+  updateSku: (sku, body) => apiClient.patch(`/api/guardian-inventory/skus/${encodeURIComponent(sku)}`, body),
+  archiveSku: (sku) => apiClient.delete(`/api/guardian-inventory/skus/${encodeURIComponent(sku)}`),
+  importSkus: (body) => apiClient.post('/api/guardian-inventory/skus/import', body),
+  syncFromBc: () => apiClient.post('/api/guardian-inventory/skus/sync-from-bc'),
+  ledger: (params = {}) => apiClient.get('/api/guardian-inventory/ledger', { params }),
+  transfers: (params = {}) => apiClient.get('/api/guardian-inventory/transfers', { params }),
+  postMovement: (body) => apiClient.post('/api/guardian-inventory/movements', body),
+  postBatch: (body) => apiClient.post('/api/guardian-inventory/movements/batch', body),
+  startCount: (body) => apiClient.post('/api/guardian-inventory/counts', body),
+  saveCountLines: (id, body) => apiClient.put(`/api/guardian-inventory/counts/${id}/lines`, body),
+  previewCount: (id) => apiClient.get(`/api/guardian-inventory/counts/${id}`),
+  postCount: (id) => apiClient.post(`/api/guardian-inventory/counts/${id}/post`),
+  reconcile: (body) => apiClient.post('/api/guardian-inventory/reconcile', body),
+  report: (params = {}) => apiClient.get('/api/guardian-inventory/reports', { params }),
+  reportCsv: (params = {}) => apiClient.get('/api/guardian-inventory/reports', { params: { ...params, format: 'csv' }, responseType: 'blob' }),
+  tvSummary: (headers = {}) => apiClient.get('/api/guardian-inventory/tv-summary', { headers }),
+  tokens: () => apiClient.get('/api/guardian-inventory/kiosk-tokens'),
+  createKiosk: (body) => apiClient.post('/api/guardian-inventory/kiosk-tokens', body),
+  revokeKiosk: (id) => apiClient.post(`/api/guardian-inventory/kiosk-tokens/${id}/revoke`),
+}
+
 export const shopTvApi = {
   enabled: () => apiClient.get('/api/shop-tv/enabled'),
   settings: () => apiClient.get('/api/shop-tv/settings'),

@@ -32,6 +32,8 @@ import { ResetPassword, SetupAccount } from './components/SetupAccount'
 import { showChat, showDashboard } from './utils/access'
 import ShopTvBoard from './components/ShopTvBoard'
 import OrderBoard from './components/OrderBoard'
+import GuardianInventory from './components/GuardianInventory'
+import GuardianInventoryTv from './components/GuardianInventoryTv'
 
 function HomeGate() {
   const { user, loading, can } = useAuth()
@@ -58,6 +60,7 @@ function AppContent() {
   const location = useLocation()
   const shopTv = location.pathname === '/shop-tv'
   const orderTv = location.pathname === '/order-board/tv'
+  const guardianTv = location.pathname === '/guardian-inventory/tv'
   const orderDesk = location.pathname === '/order-board'
   const sampleDesk = import.meta.env.DEV && orderDesk && new URLSearchParams(location.search).get('sample') === '1'
 
@@ -70,9 +73,9 @@ function AppContent() {
   }
 
   return (
-    <div className={shopTv ? 'h-screen overflow-hidden bg-[#071629]' : orderTv ? 'h-screen overflow-hidden bg-slate-100' : 'min-h-screen bg-gray-100'}>
+    <div className={shopTv ? 'h-screen overflow-hidden bg-[#071629]' : orderTv || guardianTv ? 'h-screen overflow-hidden bg-slate-100' : 'min-h-screen bg-gray-100'}>
       <StaffShell>
-      <main className={shopTv || orderTv ? 'h-screen overflow-hidden' : orderDesk ? 'w-full px-3 py-4 sm:px-4 lg:px-6' : 'max-w-7xl mx-auto py-6 sm:px-6 lg:px-8'}>
+      <main className={shopTv || orderTv || guardianTv ? 'h-screen overflow-hidden' : orderDesk ? 'w-full px-3 py-4 sm:px-4 lg:px-6' : 'max-w-7xl mx-auto py-6 sm:px-6 lg:px-8'}>
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/setup" element={<SetupAccount />} />
@@ -225,12 +228,19 @@ function AppContent() {
             )
           } />
           <Route path="/order-board/tv" element={<OrderBoard />} />
+
+          <Route path="/guardian-inventory" element={
+            <ProtectedRoute anyOf={['inventory.view', 'receiving.view']}>
+              <GuardianInventory />
+            </ProtectedRoute>
+          } />
+          <Route path="/guardian-inventory/tv" element={<GuardianInventoryTv />} />
         </Routes>
       </main>
       </StaffShell>
 
       {/* Global AI Chat Box - only visible when authenticated */}
-      {isAuthenticated && showChat(user) && !shopTv && !orderTv && <ChatBox onAction={handleChatAction} />}
+      {isAuthenticated && showChat(user) && !shopTv && !orderTv && !guardianTv && <ChatBox onAction={handleChatAction} />}
     </div>
   )
 }

@@ -120,8 +120,27 @@ The same inventory paths are also accepted without the `/api` prefix.
 | `order_board:edit` | `POST /api/order-board/sync` |
 | `order_board:edit` | `POST /api/order-board/import` |
 | `order_board:edit` | `PATCH /api/order-board/orders/SO-001241` |
+| `guardian_inventory:read` | `GET /api/guardian-inventory/skus` |
+| `guardian_inventory:read` | `GET /api/guardian-inventory/on-hand` |
+| `guardian_inventory:read` | `GET /api/guardian-inventory/dashboard` |
+| `guardian_inventory:read` | `GET /api/guardian-inventory/ledger` |
+| `guardian_inventory:read` | `GET /api/guardian-inventory/transfers` |
+| `guardian_inventory:read` | `GET /api/guardian-inventory/counts/1` |
+| `guardian_inventory:read` | `GET /api/guardian-inventory/reports` |
+| `guardian_inventory:read` | `GET /api/guardian-inventory/tv-summary` |
+| `guardian_inventory:read` | `POST /api/guardian-inventory/reconcile` |
+| `guardian_inventory:edit` | `POST /api/guardian-inventory/skus` |
+| `guardian_inventory:edit` | `PATCH /api/guardian-inventory/skus/928V` |
+| `guardian_inventory:edit` | `DELETE /api/guardian-inventory/skus/928V` |
+| `guardian_inventory:edit` | `POST /api/guardian-inventory/skus/import` |
+| `guardian_inventory:edit` | `POST /api/guardian-inventory/skus/sync-from-bc` |
+| `guardian_inventory:edit` | `POST /api/guardian-inventory/movements` |
+| `guardian_inventory:edit` | `POST /api/guardian-inventory/movements/batch` |
+| `guardian_inventory:edit` | `POST /api/guardian-inventory/counts` |
+| `guardian_inventory:edit` | `PUT /api/guardian-inventory/counts/1/lines` |
+| `guardian_inventory:edit` | `POST /api/guardian-inventory/counts/1/post` |
 
-`quotes:spring_builder`, `order_board:read`, and `order_board:edit` are not included when a key is created with the automation preset. A deploy adds read and edit to the active portal key (the one stored as `OPENDC_PORTAL_SERVICE_KEY`). Read opens the board and the communications log. Edit runs a sync, imports overrides, and patches one sales-order row (status, acknowledgement, from-stock, and ignored). It does not write Business Central.
+`quotes:spring_builder`, `order_board:read`, `order_board:edit`, `guardian_inventory:read`, and `guardian_inventory:edit` are not included when a key is created with the automation preset. A deploy adds the order-board and Guardian inventory scopes to the active portal key (the one stored as `OPENDC_PORTAL_SERVICE_KEY`). Order-board read opens the board and the communications log. Order-board edit runs a sync, imports overrides, and patches one sales-order row (status, acknowledgement, from-stock, and ignored). Guardian inventory read opens the 3PL catalog, on-hand, ledger, transfers, and reports. Guardian inventory edit posts movements, counts, and catalog changes. Neither writes Business Central.
 
 `quotes:spring_builder` is not included when a key is created with the automation preset. `commit: true` creates a BC sales quote, or adds lines when `quote_number` is set. Omit `commit` to preview parts, the customer's price-group price, and stock. See [SPRING_BUILDER.md](SPRING_BUILDER.md).
 

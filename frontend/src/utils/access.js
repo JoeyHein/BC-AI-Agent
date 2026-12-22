@@ -19,6 +19,7 @@ const NAV = {
   '/production': 'production.view',
   '/shop-tv': ['production.view', 'sales_orders.view'],
   '/order-board': 'sales_orders.view',
+  '/guardian-inventory': ['inventory.view', 'receiving.view'],
   '/cut-work-orders': 'production.view',
   '/install-referrals': 'customers.view',
   '/purchasing': 'purchase_orders.view',
