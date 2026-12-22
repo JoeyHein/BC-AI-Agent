@@ -33,6 +33,7 @@ from app.db.models import (
 )
 from app.services.late_orders import normalize_so, parse_date
 from app.services.order_board_service import ensure_seed_overrides
+from app.services.order_board_vendor_acks import choose_ack
 from app.services.order_board_status import (
     STOCK_VALUES,
     clean_work_description,
@@ -130,6 +131,9 @@ def scan_messages(messages: list) -> dict:
                 slot["email_sent_at"] = sent_at
                 slot["po_sent"] = True
             ack = paired_ack(blob, f"PO-{int(key):06d}")
+            slot["email_text"] = blob
+            if message.get("pdf_text"):
+                slot["pdf_text"] = str(message.get("pdf_text"))
             if ack and not is_sent:
                 slot["vendor_ack"] = ack
                 slot["vendor_ack_on"] = parse_date(sent_at)
@@ -539,6 +543,7 @@ def _link_facts(po: dict, mail: dict, received_keys: set) -> dict:
             po.get("vendorName") or po.get("vendor_name"),
         ),
         "vendor_ack": str(po.get("vendor_order_no") or po.get("vendorOrderNo") or "").strip(),
+        "ack_source": "vendor_order_no" if str(po.get("vendor_order_no") or po.get("vendorOrderNo") or "").strip() else "",
         "item_summary": _item_summary(po),
     }
     expected = po_expected_date(po)
@@ -550,10 +555,19 @@ def _link_facts(po: dict, mail: dict, received_keys: set) -> dict:
         facts["po_sent"] = True
     if extra.get("email_sent_at"):
         facts["email_sent_at"] = extra["email_sent_at"]
-    if extra.get("vendor_ack") and not facts["vendor_ack"]:
-        facts["vendor_ack"] = extra["vendor_ack"]
-        facts["vendor_ack_on"] = extra.get("vendor_ack_on")
-        facts["po_sent"] = True
+    chosen, source = choose_ack(
+        vendor_order_no=facts.get("vendor_ack") or "",
+        vendor=facts.get("vendor_name") or "",
+        pdf_text=extra.get("pdf_text") or "",
+        email_text=extra.get("email_text") or "",
+        po_number=str(facts.get("po_number") or ""),
+    )
+    if chosen:
+        facts["vendor_ack"] = chosen
+        facts["ack_source"] = source
+        if source != "vendor_order_no":
+            facts["vendor_ack_on"] = extra.get("vendor_ack_on")
+            facts["po_sent"] = True
     elif extra.get("vendor_ack_on") and not facts.get("vendor_ack_on"):
         facts["vendor_ack_on"] = extra["vendor_ack_on"]
     if extra.get("expected_on"):
