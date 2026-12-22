@@ -61,6 +61,29 @@ GRAPH_NEEDED = (
 SEED_PATH = Path(__file__).resolve().parents[2] / "data" / "order_board_stock_seed.json"
 
 _PO_RE = re.compile(r"\bPO-?\s*(\d{3,8})\b", re.IGNORECASE)
+
+
+def _attachment_names(message: dict) -> list:
+    attachments = message.get("attachments") or []
+    if isinstance(attachments, dict):
+        attachments = attachments.get("value") or []
+    names = []
+    for item in attachments:
+        if isinstance(item, str):
+            names.append(item)
+        elif isinstance(item, dict):
+            names.append(str(item.get("name") or item.get("filename") or ""))
+    return names
+
+
+def _po_in_subject_or_file(message: dict, digits: str) -> bool:
+    """The outbound send is the email whose subject or PDF names this PO."""
+    parts = [str(message.get("subject") or ""), *_attachment_names(message)]
+    wanted = po_key(f"PO-{digits}")
+    for match in _PO_RE.finditer("\n".join(parts)):
+        if po_key(f"PO-{match.group(1)}") == wanted:
+            return True
+    return False
 _ACK_RE = re.compile(r"\bS-?\s*ORD\s*(\d{3,8})\b", re.IGNORECASE)
 _SHIP_RE = re.compile(r"packing\s*slip|pack(?:ing)?\s*list|\bshipped\b|on the truck", re.IGNORECASE)
 _EXPECT_RE = re.compile(
@@ -112,7 +135,7 @@ def scan_messages(messages: list) -> dict:
         body = str(message.get("bodyPreview") or message.get("body") or "")
         if isinstance(message.get("body"), dict):
             body = str(message["body"].get("content") or "")
-        blob = f"{subject}\n{body}"
+        blob = "\n".join([subject, body, *_attachment_names(message)])
         if _self_addressed(message):
             continue
         sent_at = _iso_dt(message.get("sentDateTime") or message.get("receivedDateTime"))
@@ -127,7 +150,12 @@ def scan_messages(messages: list) -> dict:
             if not key:
                 continue
             slot = found.setdefault(key, {})
-            if is_sent and sent_at and (slot.get("email_sent_at") is None or sent_at < slot["email_sent_at"]):
+            if (
+                is_sent
+                and sent_at
+                and _po_in_subject_or_file(message, match.group(1))
+                and (slot.get("email_sent_at") is None or sent_at < slot["email_sent_at"])
+            ):
                 slot["email_sent_at"] = sent_at
                 slot["po_sent"] = True
             ack = paired_ack(blob, f"PO-{int(key):06d}")
