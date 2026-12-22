@@ -405,6 +405,8 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
     board["packing_slip_draft"] = friday_slip_draft(board.get("rows") or [])
     from app.services.order_board_notices import customer_ship_drafts
     board["ship_notices"] = customer_ship_drafts(board.get("rows") or [])
+    from app.services.order_board_drift import empty_drift
+    board["drift"] = empty_drift()
     board["sync"] = sync_status(db, moment)
     board["read_only_business_central"] = True
     board["source"] = "portal"
