@@ -276,6 +276,10 @@ export function buildSampleBoard() {
       { code: 'never_sent', sales_order: 'SO-001400', purchase_order: 'PO-001401', message: 'PO-001401 exists and has not been sent' },
       { code: 'ambiguous_po', sales_order: '', purchase_order: 'PO-001136', message: 'PO-001136 is linked to 2 sales orders' },
     ],
+    scorecard: [
+      { vendor: 'Upwardor', ack_count: 4, ack_days_median: 2, ack_target_days: 3, late_acks: 1, ship_count: 1, ship_days_median: 18, ship_target_days: 21, late_ships: 0 },
+      { vendor: 'Elton', ack_count: 2, ack_days_median: 1, ack_target_days: 3, late_acks: 0, ship_count: 0, ship_days_median: null, ship_target_days: null, late_ships: 0 },
+    ],
     sent_note: 'The send date is the purchase order date when Business Central status is Open. A 9 December batch email is not shown as the send date.',
     legend: [
       { colour: 'red', label: 'No PO or not sent', detail: 'Nothing is ordered, or the purchase order has not been sent.' },
