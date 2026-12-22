@@ -23,6 +23,7 @@ const SECTIONS = [
     label: 'Operations',
     items: [
       { path: '/order-board', label: 'Order Board', icon: 'board' },
+      { path: '/guardian-inventory', label: 'Guardian 3PL', icon: 'board' },
       { path: '/production', label: 'Order Tracker', icon: 'rows' },
       { path: '/install-referrals', label: 'Installs', icon: 'truck' },
       { path: '/cut-work-orders', label: 'Cut Orders', icon: 'cut' },
@@ -56,6 +57,7 @@ function isActive(pathname, path) {
 function pageTitle(pathname) {
   if (pathname === '/shop-tv') return 'Shop TV'
   if (pathname === '/order-board' || pathname === '/order-board/tv') return 'Order Board'
+  if (pathname === '/guardian-inventory' || pathname === '/guardian-inventory/tv') return 'Guardian 3PL'
   const match = ALL_ITEMS.find((item) => isActive(pathname, item.path))
   return match?.label || 'OpenDC Portal'
 }
@@ -313,7 +315,7 @@ function StaffShell({ children }) {
     }
   }, [mobileOpen])
 
-  if (location.pathname === '/shop-tv' || location.pathname === '/order-board/tv' || !isAuthenticated) {
+  if (location.pathname === '/shop-tv' || location.pathname === '/order-board/tv' || location.pathname === '/guardian-inventory/tv' || !isAuthenticated) {
     return children
   }
 

@@ -610,6 +610,17 @@ def permission_for(method: str, path: str):
         return ("perm", "users.manage")
     if path.startswith("/api/order-board"):
         return _level(method, "sales_orders.view", "sales_orders.edit")
+    if path == "/api/guardian-inventory/tv-summary" and method in _SAFE:
+        # The route accepts a staff login or a Guardian TV kiosk token.
+        return None
+    if path.startswith("/api/guardian-inventory/kiosk-tokens"):
+        return ("perm", "users.manage")
+    if path.startswith("/api/guardian-inventory"):
+        # Warehouse staff record 3PL counts with receiving access. Inventory
+        # view/edit also opens the page. OD-owned BC stock is read-only here.
+        if method in _SAFE or path == "/api/guardian-inventory/reconcile":
+            return ("any", "inventory.view", "receiving.view")
+        return ("any", "inventory.edit", "receiving.edit")
 
     if path.startswith("/api/settings"):
         # Selling-price view is not enough. These screens show margins and rates.

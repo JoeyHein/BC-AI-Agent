@@ -35,6 +35,8 @@ from app.services.staff_service_keys_service import (
     RELEASE_PO,
     ORDER_BOARD,
     ORDER_BOARD_READ,
+    GUARDIAN_INVENTORY,
+    GUARDIAN_INVENTORY_READ,
     SPRING_QUOTE,
     SERVICE_USER_EMAIL,
     create_key,
@@ -371,6 +373,9 @@ class TestBcReadAllowlist:
             if path.startswith("/api/order-board"):
                 scopes.add(ORDER_BOARD)
                 scopes.add(ORDER_BOARD_READ)
+            if path.startswith("/api/guardian-inventory"):
+                scopes.add(GUARDIAN_INVENTORY)
+                scopes.add(GUARDIAN_INVENTORY_READ)
             ok, reason = route_allowed(method, path, body, scopes)
             assert ok, (method, path, reason)
         for method, path in denied:

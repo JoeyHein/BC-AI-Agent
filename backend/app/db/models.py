@@ -3503,3 +3503,165 @@ class OrderBoardKioskToken(Base):
             f"<OrderBoardKioskToken(id={self.id}, name='{self.name}', "
             f"prefix='{self.key_prefix}', status='{self.status}')>"
         )
+
+
+class GuardianSku(Base):
+    """One Guardian product that can sit as 3PL stock in Redcliff.
+
+    The catalog is seeded from Business Central Guardian items and stays
+    editable: staff can add, change, or archive a SKU that is not in BC.
+    On-hand on this row is never stored here. Guardian-owned quantity
+    comes from the ledger. OD-owned quantity is a live BC read.
+    """
+
+    __tablename__ = "guardian_skus"
+
+    id = Column(Integer, primary_key=True, index=True)
+    sku = Column(String(80), nullable=False, unique=True, index=True)
+    bc_item_number = Column(String(80), nullable=True, index=True)
+    description = Column(String(255), nullable=False, default="")
+    category = Column(String(40), nullable=False, default="Accessory")
+    unit_of_measure = Column(String(20), nullable=False, default="EA")
+    track_serials = Column(Boolean, nullable=False, default=False)
+    reorder_threshold = Column(Integer, nullable=False, default=0)
+    active = Column(Boolean, nullable=False, default=True, index=True)
+    archived = Column(Boolean, nullable=False, default=False, index=True)
+    source = Column(String(20), nullable=False, default="manual")
+    staff_edited = Column(Boolean, nullable=False, default=False)
+    last_bc_sync_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<GuardianSku({self.sku})>"
+
+
+class GuardianLedgerEntry(Base):
+    """Append-only Guardian-owned 3PL stock movement.
+
+    On-hand is the sum of ``quantity_delta`` and is Guardian-owned stock
+    only. OD-owned Business Central stock is never written here.
+    ``od_purchase_from_3pl`` is the ownership transfer: Guardian 3PL
+    quantity goes down, and the row records the OD PO that took it.
+    Rows are never updated or deleted. ``idempotency_key`` stops an inbox
+    watcher from posting the same receive or shipment twice.
+    """
+
+    __tablename__ = "guardian_ledger_entries"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_guardian_ledger_idempotency"),
+        Index("ix_guardian_ledger_sku_event", "sku_id", "event_date"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    sku_id = Column(Integer, ForeignKey("guardian_skus.id"), nullable=False, index=True)
+    movement_type = Column(String(40), nullable=False, index=True)
+    quantity_delta = Column(Integer, nullable=False)
+    event_date = Column(Date, nullable=False, index=True)
+    guardian_so = Column(String(80), nullable=True, index=True)
+    od_po = Column(String(80), nullable=True, index=True)
+    container_ref = Column(String(80), nullable=True, index=True)
+    tracking_or_bol = Column(String(120), nullable=True)
+    customer_name = Column(String(255), nullable=True)
+    serial_numbers = Column(JSON, nullable=True)
+    idempotency_key = Column(String(160), nullable=True)
+    notes = Column(Text, nullable=True)
+    # Ownership at the time of the movement. Guardian 3PL on-hand only
+    # counts rows whose from/to still leave stock in Guardian's name,
+    # except transfers, which leave Guardian ownership.
+    ownership_from = Column(String(20), nullable=False, default="guardian_3pl")
+    ownership_to = Column(String(20), nullable=False, default="guardian_3pl")
+    count_session_id = Column(
+        Integer, ForeignKey("guardian_count_sessions.id", ondelete="SET NULL"), nullable=True
+    )
+    created_by = Column(String(255), nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+    sku = relationship("GuardianSku")
+
+    def __repr__(self):
+        return f"<GuardianLedgerEntry({self.movement_type} {self.quantity_delta})>"
+
+
+class GuardianCountSession(Base):
+    """One physical count of Guardian 3PL stock.
+
+    Lines store the counted quantity. Posting writes adjustment ledger
+    rows and then locks the session.
+    """
+
+    __tablename__ = "guardian_count_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    status = Column(String(20), nullable=False, default="open", index=True)
+    notes = Column(Text, nullable=True)
+    started_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    started_by = Column(String(255), nullable=True)
+    started_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    posted_at = Column(DateTime, nullable=True)
+    posted_by = Column(String(255), nullable=True)
+    posted_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+    lines = relationship("GuardianCountLine", back_populates="session")
+
+    def __repr__(self):
+        return f"<GuardianCountSession({self.id} {self.status})>"
+
+
+class GuardianCountLine(Base):
+    """Counted quantity for one SKU in a physical count session."""
+
+    __tablename__ = "guardian_count_lines"
+    __table_args__ = (
+        UniqueConstraint("session_id", "sku_id", name="uq_guardian_count_line"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(
+        Integer, ForeignKey("guardian_count_sessions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    sku_id = Column(Integer, ForeignKey("guardian_skus.id"), nullable=False, index=True)
+    counted_qty = Column(Integer, nullable=False)
+    ledger_qty_at_save = Column(Integer, nullable=False, default=0)
+    notes = Column(Text, nullable=True)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    session = relationship("GuardianCountSession", back_populates="lines")
+    sku = relationship("GuardianSku")
+
+    def __repr__(self):
+        return f"<GuardianCountLine(session={self.session_id} sku={self.sku_id})>"
+
+
+class GuardianKioskToken(Base):
+    """Read-only token for the Guardian 3PL inventory TV.
+
+    Same pattern as the order-board TV: hashed at rest, accepted only by
+    the TV summary read, revoked from the inventory page.
+    """
+
+    __tablename__ = "guardian_kiosk_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(200), nullable=False)
+    key_prefix = Column(String(12), nullable=False, index=True)
+    key_hash = Column(String(64), nullable=False)
+    scope = Column(String(40), nullable=False, default="guardian_inventory:read")
+    status = Column(String(20), nullable=False, default="active", index=True)
+    created_by_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    last_used_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    revoked_by_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    def __repr__(self):
+        return (
+            f"<GuardianKioskToken(id={self.id}, name='{self.name}', "
+            f"prefix='{self.key_prefix}', status='{self.status}')>"
+        )
