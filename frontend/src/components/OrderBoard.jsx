@@ -363,6 +363,7 @@ export default function OrderBoard() {
       {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
       <WarningPanel warnings={board.warnings} />
       <Scorecard cards={board.scorecard} />
+      <ShipSchedule items={board.ship_schedule} />
       <Legend legend={board.legend} counts={board.colour_counts} />
       <div className="flex flex-wrap gap-3">
         <label className="text-sm text-gray-600">
@@ -584,6 +585,24 @@ function noteText(row) {
   if (row.note) parts.push(row.note)
   if (row.work_description && row.work_description !== row.vendor_ack) parts.push(row.work_description)
   return parts.join(' · ')
+}
+
+function ShipSchedule({ items }) {
+  const rows = items || []
+  if (!rows.length) return null
+  return (
+    <section className="rounded-lg border border-gray-200 bg-white px-4 py-3">
+      <h2 className="text-sm font-semibold text-gray-900">Ship schedule</h2>
+      <p className="mt-1 text-xs text-gray-500">Upwardor is the ack date plus 3 weeks. A date the vendor named replaces that.</p>
+      <ul className="mt-2 space-y-1 text-sm text-gray-800">
+        {rows.slice(0, 8).map((row) => (
+          <li key={`${row.sales_order}|${row.purchase_order}`}>
+            {row.sales_order} · {row.promised_ship_on} · {row.vendor_name} · {row.promised_ship_source === 'vendor' ? 'vendor date' : 'ack + 3 weeks'}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
 }
 
 function Scorecard({ cards }) {

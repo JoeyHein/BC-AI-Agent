@@ -723,6 +723,8 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
             if str((link or {}).get("ack_hold") or "") == "on_hold":
                 label = "On hold"
             ack_on = (link or {}).get("ack_on_override") or order.get("ack_on_override") or (link or {}).get("vendor_ack_on")
+            from app.services.order_board_schedule import promised_ship
+            promised_on, promised_source = promised_ship(link or {}, ack_on)
             from app.services.order_board_ack import ack_overdue_days, edmonton_today
             overdue_days = None
             if link is not None:
@@ -775,6 +777,8 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
                 "received_status": (link or {}).get("received_status") if link else "—",
                 "requested_date": _as_iso(order.get("requested_date")),
                 "promised_date": _as_iso(order.get("promised_date")),
+                "promised_ship_on": _as_iso(promised_on),
+                "promised_ship_source": promised_source,
                 "amount": amount,
                 "colour": colour,
                 "badges": badges,

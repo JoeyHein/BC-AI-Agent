@@ -380,6 +380,7 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
             "ack_on_override": row.ack_on_override,
             "expected_on": row.expected_on,
             "expected_override": row.expected_override,
+            "expected_source": row.expected_source,
             "packing_slip": row.packing_slip,
             "packing_slip_in": row.packing_slip_in,
             "received_status": row.received_status,
@@ -398,6 +399,8 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
     from app.services.order_board_warnings import data_warnings
     board["warnings"] = data_warnings(board.get("rows") or [], today=generated.date())
     board["scorecard"] = vendor_scorecard(board.get("rows") or [], today=generated.date())
+    from app.services.order_board_schedule import ship_schedule
+    board["ship_schedule"] = ship_schedule(board.get("rows") or [])
     board["sync"] = sync_status(db, moment)
     board["read_only_business_central"] = True
     board["source"] = "portal"
