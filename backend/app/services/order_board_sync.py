@@ -101,6 +101,7 @@ def scan_messages(messages: list) -> dict:
 
     Keys are ``po_key`` digits. Values never include a display send date.
     """
+    from app.services.order_board_ack import paired_ack, slip_evidence
     found: dict = {}
     for message in messages or []:
         if not isinstance(message, dict):
@@ -128,13 +129,13 @@ def scan_messages(messages: list) -> dict:
             if is_sent and sent_at and (slot.get("email_sent_at") is None or sent_at < slot["email_sent_at"]):
                 slot["email_sent_at"] = sent_at
                 slot["po_sent"] = True
-            ack = _ACK_RE.search(blob)
+            ack = paired_ack(blob, f"PO-{int(key):06d}")
             if ack and not is_sent:
-                slot["vendor_ack"] = f"S-ORD {ack.group(1)}"
+                slot["vendor_ack"] = ack
                 slot["vendor_ack_on"] = parse_date(sent_at)
                 slot["ack_source"] = "email"
                 slot["po_sent"] = True
-            if not is_sent and _SHIP_RE.search(blob):
+            if not is_sent and slip_evidence(blob):
                 slot["packing_slip_in"] = True
                 slot["packing_slip"] = "Packing slip in"
                 slot["shipped_on"] = parse_date(sent_at)

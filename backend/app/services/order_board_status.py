@@ -720,6 +720,8 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
             else:
                 ack, ack_source = resolve_ack("", work, "")
             label = status_label(colour, badges)
+            if str((link or {}).get("ack_hold") or "") == "on_hold":
+                label = "On hold"
             ack_on = (link or {}).get("ack_on_override") or order.get("ack_on_override") or (link or {}).get("vendor_ack_on")
             from app.services.order_board_ack import ack_overdue_days, edmonton_today
             overdue_days = None
