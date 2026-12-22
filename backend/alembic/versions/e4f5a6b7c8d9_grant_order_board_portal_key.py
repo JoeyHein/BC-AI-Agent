@@ -33,8 +33,16 @@ def _load(raw):
     return list(raw)
 
 
+def _has_service_keys(conn) -> bool:
+    return "staff_service_keys" in sa.inspect(conn).get_table_names()
+
+
 def upgrade() -> None:
     conn = op.get_bind()
+    # Fresh or stamped test databases can reach this revision without the
+    # earlier staff_service_keys table. Production already has that table.
+    if not _has_service_keys(conn):
+        return
     rows = conn.execute(sa.text("SELECT id, scopes, status FROM staff_service_keys")).fetchall()
     stmt = sa.text("UPDATE staff_service_keys SET scopes = :scopes WHERE id = :id").bindparams(
         sa.bindparam("scopes", type_=sa.JSON()),
@@ -50,6 +58,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
+    if not _has_service_keys(conn):
+        return
     rows = conn.execute(sa.text("SELECT id, scopes FROM staff_service_keys")).fetchall()
     stmt = sa.text("UPDATE staff_service_keys SET scopes = :scopes WHERE id = :id").bindparams(
         sa.bindparam("scopes", type_=sa.JSON()),
