@@ -114,7 +114,7 @@ function OrderDetail() {
           <div>
             <dt className="text-sm text-gray-500">Status</dt>
             <dd className="mt-1">
-              <StatusBadge status={order.status} />
+              <StatusBadge status={order.stage_label || order.status} />
             </dd>
           </div>
           {order.order_date && (
@@ -313,7 +313,7 @@ function StatusBadge({ status }) {
   }
 
   return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${colors[status] || 'bg-odc-50 text-odc-800'}`}>
       {labels[status] || status}
     </span>
   )

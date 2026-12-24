@@ -18,9 +18,12 @@ function MyOrders() {
     enabled: isBCLinked
   })
 
+  const isComplete = (order) =>
+    order.stage === 'shipped_to_customer' || ['completed', 'cancelled'].includes(order.status)
+
   const filteredOrders = orders?.filter(order => {
-    if (filter === 'active') return !['completed', 'cancelled'].includes(order.status)
-    if (filter === 'completed') return order.status === 'completed'
+    if (filter === 'active') return !isComplete(order)
+    if (filter === 'completed') return isComplete(order)
     return true
   }) || []
 
@@ -67,8 +70,8 @@ function MyOrders() {
         <nav className="-mb-px flex space-x-8">
           {[
             { key: 'all', label: 'All Orders', count: orders?.length || 0 },
-            { key: 'active', label: 'Active', count: orders?.filter(o => !['completed', 'cancelled'].includes(o.status)).length || 0 },
-            { key: 'completed', label: 'Completed', count: orders?.filter(o => o.status === 'completed').length || 0 },
+            { key: 'active', label: 'Active', count: orders?.filter(o => !(o.stage === 'shipped_to_customer' || ['completed', 'cancelled'].includes(o.status))).length || 0 },
+            { key: 'completed', label: 'Completed', count: orders?.filter(o => o.stage === 'shipped_to_customer' || o.status === 'completed').length || 0 },
           ].map((tab) => (
             <button
               key={tab.key}
@@ -121,10 +124,10 @@ function MyOrders() {
                       </p>
                     )}
                   </div>
-                  <StatusBadge status={order.status} />
+                  <StatusBadge status={order.stage_label || order.status} />
                 </div>
 
-                <div className="mt-4 flex items-center space-x-6">
+                <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:space-x-6">
                   {order.total_amount != null && (
                     <p className="text-sm text-gray-700">
                       Total: <span className="font-medium">
@@ -132,7 +135,18 @@ function MyOrders() {
                       </span>
                     </p>
                   )}
-                  {order.requested_delivery_date && order.requested_delivery_date !== '0001-01-01' && (
+                  {order.eta && (
+                    <p className="text-sm text-gray-700">
+                      Estimated: <span className="font-medium">
+                        {formatDate(order.eta, 'en-US', {
+                          year: 'numeric',
+                          month: 'long',
+                          day: 'numeric'
+                        })}
+                      </span>
+                    </p>
+                  )}
+                  {!order.eta && order.requested_delivery_date && order.requested_delivery_date !== '0001-01-01' && (
                     <p className="text-sm text-gray-700">
                       Est. Delivery: <span className="font-medium">
                         {formatDate(order.requested_delivery_date, 'en-US', {
@@ -169,29 +183,9 @@ function MyOrders() {
 }
 
 function StatusBadge({ status }) {
-  const colors = {
-    draft: 'bg-gray-100 text-gray-800',
-    open: 'bg-blue-100 text-blue-800',
-    released: 'bg-green-100 text-green-800',
-    pending_approval: 'bg-yellow-100 text-yellow-800',
-    pending_prepayment: 'bg-yellow-100 text-yellow-800',
-    completed: 'bg-green-100 text-green-800',
-    cancelled: 'bg-red-100 text-red-800',
-  }
-
-  const labels = {
-    draft: 'Draft',
-    open: 'Open',
-    released: 'Released',
-    pending_approval: 'Pending Approval',
-    pending_prepayment: 'Pending Prepayment',
-    completed: 'Completed',
-    cancelled: 'Cancelled',
-  }
-
   return (
-    <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
-      {labels[status] || status}
+    <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-odc-50 text-odc-800">
+      {status || 'Pending'}
     </span>
   )
 }

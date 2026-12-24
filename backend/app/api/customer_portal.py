@@ -7,7 +7,7 @@ import base64
 import binascii
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -196,6 +196,11 @@ class OrderResponse(BaseModel):
     currency: Optional[str] = None
     order_date: Optional[str] = None
     requested_delivery_date: Optional[str] = None
+    stage: Optional[str] = None
+    stage_label: Optional[str] = None
+    stage_at: Optional[str] = None
+    eta: Optional[str] = None
+    flow: Optional[str] = None
 
 
 class OrderLineResponse(BaseModel):
@@ -240,6 +245,7 @@ class TrackingEvent(BaseModel):
     description: str
     timestamp: Optional[str] = None
     status: str  # completed, current, pending
+    detail: Optional[str] = None
 
 
 class OrderTrackingResponse(BaseModel):
@@ -248,6 +254,13 @@ class OrderTrackingResponse(BaseModel):
     current_status: str
     timeline: List[TrackingEvent]
     shipments: List[ShipmentResponse] = []
+    stage: Optional[str] = None
+    stage_label: Optional[str] = None
+    stage_at: Optional[str] = None
+    eta: Optional[str] = None
+    flow: Optional[str] = None
+    detail: Optional[Dict[str, Any]] = None
+    groups: List[Dict[str, Any]] = []
 
 
 # ============================================================================
@@ -3976,9 +3989,30 @@ def _map_bc_order_status(bc_status: str) -> str:
     return mapping.get(bc_status, bc_status.lower() if bc_status else "unknown")
 
 
+def _customer_number_for_user(db: Session, current_user: User) -> Optional[str]:
+    if not current_user.bc_customer_id:
+        return None
+    customer = db.query(BCCustomer).filter(BCCustomer.bc_customer_id == current_user.bc_customer_id).first()
+    if customer is None:
+        return None
+    number = str(customer.customer_number or (customer.customer_metadata or {}).get("number") or "").strip()
+    return number or None
+
+
+def _status_map_for_user(db: Session, current_user: User) -> dict:
+    from app.services.customer_order_status import load_status_for_customer
+
+    return load_status_for_customer(
+        db,
+        _customer_number_for_user(db, current_user),
+        current_user.bc_customer_id,
+    )
+
+
 @router.get("/orders", response_model=List[OrderResponse])
 def list_orders(
     current_user: User = Depends(get_current_customer),
+    db: Session = Depends(get_db),
 ):
     """List all orders for current customer — fetched live from BC"""
     if not current_user.bc_customer_id:
@@ -3993,8 +4027,15 @@ def list_orders(
             detail="Failed to fetch orders from Business Central"
         )
 
-    return [
-        OrderResponse(
+    from app.services.customer_order_status import public_status_fields
+    from app.services.late_orders import normalize_so
+
+    statuses = _status_map_for_user(db, current_user)
+    payload = []
+    for o in bc_orders:
+        so = normalize_so(str(o.get("number") or ""))
+        extra = public_status_fields(statuses.get(so))
+        payload.append(OrderResponse(
             id=o.get("id", ""),
             number=o.get("number"),
             status=_map_bc_order_status(o.get("status", "")),
@@ -4002,9 +4043,13 @@ def list_orders(
             currency=o.get("currencyCode") or "CAD",
             order_date=o.get("orderDate"),
             requested_delivery_date=o.get("requestedDeliveryDate"),
-        )
-        for o in bc_orders
-    ]
+            stage=extra.get("stage"),
+            stage_label=extra.get("stage_label"),
+            stage_at=extra.get("stage_at"),
+            eta=extra.get("eta"),
+            flow=extra.get("flow"),
+        ))
+    return payload
 
 
 @router.get("/orders/estimated-timelines")
@@ -4012,78 +4057,21 @@ def get_estimated_timelines(
     current_user: User = Depends(get_current_customer),
     db: Session = Depends(get_db)
 ):
+    """Lead-time ETAs for each customer-facing stage.
+
+    Upwardor acknowledgement to warehouse ship is 3 weeks. These figures
+    replace the generic 1/3/10/2/1-day defaults.
     """
-    Get estimated timelines for order steps based on historical data.
-    Uses averages from the last 4 months of completed/invoiced orders.
-    Falls back to static defaults if < 3 completed orders.
-    """
-    from sqlalchemy import func
+    from app.services.customer_order_status import estimated_lead_times
 
-    # Static defaults (in days): confirmed, production, production_complete, shipped, invoiced
-    DEFAULTS = [
-        {"from_step": "order_placed", "to_step": "order_confirmed", "avg_days": 1},
-        {"from_step": "order_confirmed", "to_step": "in_production", "avg_days": 3},
-        {"from_step": "in_production", "to_step": "production_complete", "avg_days": 10},
-        {"from_step": "production_complete", "to_step": "shipped", "avg_days": 2},
-        {"from_step": "shipped", "to_step": "invoiced", "avg_days": 1},
-    ]
-
-    cutoff = datetime.utcnow() - timedelta(days=120)
-
-    # Get completed/invoiced orders from last 4 months
-    completed_orders = db.query(SalesOrder).filter(
-        SalesOrder.status.in_([OrderStatus.COMPLETED, OrderStatus.INVOICED]),
-        SalesOrder.created_at >= cutoff
-    ).all()
-
-    if len(completed_orders) < 3:
-        return {
-            "transitions": DEFAULTS,
-            "data_source": "defaults",
-            "sample_size": len(completed_orders)
-        }
-
-    # Calculate averages for each transition
-    def avg_days_between(orders, from_attr, to_attr):
-        deltas = []
-        for o in orders:
-            from_val = getattr(o, from_attr)
-            to_val = getattr(o, to_attr)
-            if from_val and to_val:
-                delta = (to_val - from_val).total_seconds() / 86400
-                if delta >= 0:
-                    deltas.append(delta)
-        return round(sum(deltas) / len(deltas), 1) if deltas else None
-
-    transitions = []
-    pairs = [
-        ("order_placed", "order_confirmed", "created_at", "confirmed_at"),
-        ("order_confirmed", "in_production", "confirmed_at", "production_started_at"),
-        ("in_production", "production_complete", "production_started_at", "production_completed_at"),
-        ("production_complete", "shipped", "production_completed_at", "shipped_at"),
-        ("shipped", "invoiced", "shipped_at", "invoiced_at"),
-    ]
-
-    for from_step, to_step, from_attr, to_attr in pairs:
-        avg = avg_days_between(completed_orders, from_attr, to_attr)
-        default = next((d for d in DEFAULTS if d["from_step"] == from_step), None)
-        transitions.append({
-            "from_step": from_step,
-            "to_step": to_step,
-            "avg_days": avg if avg is not None else (default["avg_days"] if default else 1),
-        })
-
-    return {
-        "transitions": transitions,
-        "data_source": "historical",
-        "sample_size": len(completed_orders)
-    }
+    return estimated_lead_times()
 
 
 @router.get("/orders/{order_id}", response_model=OrderDetailResponse)
 def get_order_detail(
     order_id: str,
     current_user: User = Depends(get_current_customer),
+    db: Session = Depends(get_db),
 ):
     """Get order detail with lines, shipments and invoices — fetched live from BC"""
     if not current_user.bc_customer_id:
@@ -4144,6 +4132,11 @@ def get_order_detail(
         for inv in order_data.get("invoices", [])
     ]
 
+    from app.services.customer_order_status import public_status_fields
+    from app.services.late_orders import normalize_so
+
+    so = normalize_so(str(order_data.get("number") or ""))
+    extra = public_status_fields(_status_map_for_user(db, current_user).get(so))
     return OrderDetailResponse(
         order=OrderResponse(
             id=order_data.get("id", ""),
@@ -4153,6 +4146,11 @@ def get_order_detail(
             currency=order_data.get("currencyCode") or "CAD",
             order_date=order_data.get("orderDate"),
             requested_delivery_date=order_data.get("requestedDeliveryDate"),
+            stage=extra.get("stage"),
+            stage_label=extra.get("stage_label"),
+            stage_at=extra.get("stage_at"),
+            eta=extra.get("eta"),
+            flow=extra.get("flow"),
         ),
         lines=lines,
         shipments=shipments,
@@ -4160,103 +4158,153 @@ def get_order_detail(
     )
 
 
+def _board_order_for_customer(db: Session, current_user: User, order_id: str):
+    from app.db.models import OrderBoardOrder
+    from app.services.late_orders import normalize_so
+
+    token = str(order_id or "").strip()
+    so = normalize_so(token)
+    row = None
+    if so:
+        row = db.query(OrderBoardOrder).filter(OrderBoardOrder.so_number == so).one_or_none()
+    if row is None and token:
+        row = db.query(OrderBoardOrder).filter(OrderBoardOrder.bc_id == token).one_or_none()
+    if row is None:
+        return None
+    customer_number = _customer_number_for_user(db, current_user)
+    if customer_number and row.customer_number and row.customer_number != customer_number:
+        return None
+    if customer_number and row.customer_number == customer_number:
+        return row
+    return None
+
+
 @router.get("/orders/{order_id}/tracking", response_model=OrderTrackingResponse)
 def get_order_tracking(
     order_id: str,
     current_user: User = Depends(get_current_customer),
+    db: Session = Depends(get_db),
 ):
-    """Get order tracking timeline — fetched live from BC"""
+    """Customer tracking from the stored order-status engine."""
     if not current_user.bc_customer_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account not linked to Business Central customer"
         )
 
-    try:
-        order_data = bc_client.get_customer_order_details(order_id, current_user.bc_customer_id)
-    except Exception as e:
-        logger.error(f"Error fetching order tracking from BC: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Failed to fetch order tracking from Business Central"
+    from app.db.models import CustomerOrderEvent, CustomerOrderStatus, PackingSlip
+    from app.services.customer_order_status import (
+        customer_timeline,
+        public_status_fields,
+        redact_detail,
+        stage_label,
+    )
+    from app.services.late_orders import normalize_so
+
+    board_row = _board_order_for_customer(db, current_user, order_id)
+    order_data = None
+    so_number = board_row.so_number if board_row is not None else normalize_so(order_id)
+    if board_row is None:
+        try:
+            order_data = bc_client.get_customer_order_details(order_id, current_user.bc_customer_id)
+        except Exception as e:
+            logger.error(f"Error verifying order ownership from BC: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to fetch order tracking from Business Central"
+            )
+        if not order_data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Order not found"
+            )
+        so_number = normalize_so(str(order_data.get("number") or "")) or so_number
+
+    status_row = None
+    if so_number:
+        status_row = db.query(CustomerOrderStatus).filter(CustomerOrderStatus.so_number == so_number).one_or_none()
+        customer_number = _customer_number_for_user(db, current_user)
+        if status_row is not None and customer_number and status_row.customer_number and status_row.customer_number != customer_number:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+        if status_row is not None and status_row.bc_customer_id and status_row.bc_customer_id != current_user.bc_customer_id:
+            if not customer_number or status_row.customer_number != customer_number:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+
+    events = []
+    if so_number:
+        events = (
+            db.query(CustomerOrderEvent)
+            .filter(CustomerOrderEvent.so_number == so_number)
+            .order_by(CustomerOrderEvent.occurred_at.asc())
+            .all()
         )
 
-    if not order_data:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found"
+    if status_row is None:
+        # Board has not computed a stage yet. Keep a pending customer timeline
+        # instead of exposing Business Central Open/Released header status.
+        fallback = {
+            "flow": "supplier",
+            "stage": "pending",
+            "stage_at": board_row.order_date if board_row is not None else None,
+            "detail": {"summary": "We have your order and are preparing it.", "groups": []},
+        }
+        timeline_rows = customer_timeline(fallback, events)
+        extra = {
+            "stage": "pending",
+            "stage_label": stage_label("pending"),
+            "stage_at": None,
+            "eta": None,
+            "flow": "supplier",
+            "detail": fallback["detail"],
+        }
+        order_number = so_number or (order_data or {}).get("number")
+    else:
+        extra = public_status_fields(status_row)
+        timeline_rows = customer_timeline(
+            {
+                "flow": status_row.flow,
+                "stage": status_row.stage,
+                "stage_at": status_row.stage_at,
+                "detail": status_row.detail or {},
+                "include_materials": bool((status_row.detail or {}).get("groups")) or status_row.stage == "materials_ordered",
+            },
+            events,
         )
+        order_number = status_row.so_number
 
-    bc_status = order_data.get("status", "")
-    portal_status = _map_bc_order_status(bc_status)
+    shipments = []
+    if so_number:
+        for slip in db.query(PackingSlip).filter(PackingSlip.so_number == so_number).all():
+            shipments.append(ShipmentResponse(
+                id=str(slip.id),
+                number=slip.shipment_number,
+                shipment_date=slip.posting_date.isoformat() if slip.posting_date else None,
+                ship_to_name=None,
+            ))
+    if not shipments and order_data:
+        shipments = [
+            ShipmentResponse(
+                id=s.get("id", ""),
+                number=s.get("number"),
+                shipment_date=s.get("shipmentDate"),
+                ship_to_name=s.get("ship_to_name") or s.get("shipToName"),
+            )
+            for s in order_data.get("shipments", [])
+        ]
 
-    # Build a simple timeline based on BC status
-    # BC order statuses: Draft → Open → Released
-    status_steps = [
-        ("order_placed", "Order Placed"),
-        ("open", "Open"),
-        ("released", "Released"),
-    ]
-
-    # Determine which step is current
-    status_order = {"draft": 0, "open": 1, "released": 2}
-    current_idx = status_order.get(portal_status, 0)
-
-    timeline = []
-    for i, (event_type, description) in enumerate(status_steps):
-        if i < current_idx:
-            step_status = "completed"
-        elif i == current_idx:
-            step_status = "completed" if portal_status == "released" else "current"
-        else:
-            step_status = "pending"
-
-        timeline.append(TrackingEvent(
-            event_type=event_type,
-            description=description,
-            timestamp=order_data.get("orderDate") if i == 0 else None,
-            status=step_status,
-        ))
-
-    # Check for shipments
-    bc_shipments = order_data.get("shipments", [])
-    has_shipments = len(bc_shipments) > 0
-
-    # Add shipped step
-    timeline.append(TrackingEvent(
-        event_type="shipped",
-        description="Shipped",
-        timestamp=bc_shipments[0].get("shipmentDate") if has_shipments else None,
-        status="completed" if has_shipments else "pending",
-    ))
-
-    # Check for invoices
-    bc_invoices = order_data.get("invoices", [])
-    has_invoices = len(bc_invoices) > 0
-
-    # Add invoiced step
-    timeline.append(TrackingEvent(
-        event_type="invoiced",
-        description="Invoiced",
-        timestamp=bc_invoices[0].get("invoiceDate") if has_invoices else None,
-        status="completed" if has_invoices else "pending",
-    ))
-
-    shipments = [
-        ShipmentResponse(
-            id=s.get("id", ""),
-            number=s.get("number"),
-            shipment_date=s.get("shipmentDate"),
-            ship_to_name=s.get("shipToName"),
-        )
-        for s in bc_shipments
-    ]
-
+    detail = redact_detail(extra.get("detail") or {})
     return OrderTrackingResponse(
-        order_number=order_data.get("number"),
-        current_status=portal_status,
-        timeline=timeline,
+        order_number=order_number,
+        current_status=extra.get("stage_label") or extra.get("stage") or "Pending",
+        timeline=[TrackingEvent(**row) for row in timeline_rows],
         shipments=shipments,
+        stage=extra.get("stage"),
+        stage_label=extra.get("stage_label"),
+        stage_at=extra.get("stage_at"),
+        eta=extra.get("eta"),
+        flow=extra.get("flow"),
+        detail=detail,
+        groups=(detail or {}).get("groups") or [],
     )
 
 

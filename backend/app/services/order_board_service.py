@@ -389,13 +389,48 @@ def assemble(db: Session, client=None, now: Optional[datetime] = None) -> dict:
             "tpl_stock": row.tpl_stock,
             "item_summary": row.item_summary,
             "shipped_on": row.shipped_on,
+            "vendor_ready_on": row.vendor_ready_on,
             "ack_reminder_on": last_reminder.get(row.po_number),
         })
     board = board_from_records(orders, links, generated_at=now or datetime.now(timezone.utc))
     board["sync"] = sync_status(db, moment)
     board["read_only_business_central"] = True
     board["source"] = "portal"
+    _attach_customer_delay_flags(db, board)
     return board
+
+
+def _attach_customer_delay_flags(db: Session, board: dict) -> None:
+    """Show staff which orders need a customer delay review. Never sends mail."""
+    try:
+        from sqlalchemy import inspect
+        from app.db.models import CustomerOrderStatus
+
+        bind = db.get_bind()
+        if bind is None or not inspect(bind).has_table("customer_order_status"):
+            return
+        flags = {
+            row.so_number: row
+            for row in db.query(CustomerOrderStatus).filter(CustomerOrderStatus.delay_flagged.is_(True)).all()
+        }
+    except Exception:
+        return
+    delayed = []
+    for row in board.get("rows") or board.get("orders") or []:
+        so = row.get("sales_order") or row.get("so_number")
+        flag = flags.get(so)
+        row["delay_flagged"] = bool(flag)
+        row["delay_reason"] = flag.delay_reason if flag else None
+        row["customer_stage"] = flag.stage if flag else None
+        if flag:
+            delayed.append({
+                "sales_order": so,
+                "customer_name": row.get("customer_name"),
+                "delay_reason": flag.delay_reason,
+                "stage": flag.stage,
+            })
+    board["customer_delay_reviews"] = delayed
+    board["customer_delay_count"] = len({item["sales_order"] for item in delayed})
 
 
 def save_override(

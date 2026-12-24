@@ -226,6 +226,15 @@ def _upsert_confirmation(
     _apply_mail_status(row, parsed.mail_status or "acknowledged", web_link, now)
     row.updated_at = now
     db.flush()
+    if str(row.mail_status or "").lower() == "ready_for_pickup" and row.our_po_number:
+        try:
+            from app.db.models import OrderBoardPoLink
+            ready_on = (row.status_at.date() if row.status_at else datetime.utcnow().date())
+            for link in db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number == row.our_po_number).all():
+                if link.vendor_ready_on is None:
+                    link.vendor_ready_on = ready_on
+        except Exception:
+            pass
     return row
 
 
