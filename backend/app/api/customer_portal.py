@@ -1277,8 +1277,10 @@ def _generate_bc_quote_with_items(
     # It gets set during order creation in convert_quote_to_order (6 weeks out).
     quote_data = {
         "customerId": bc_customer_id,
-        "externalDocumentNumber": po_number or f"PORTAL-{config_id}",
     }
+    cleaned_po = (po_number or "").strip()
+    if cleaned_po and not cleaned_po.upper().startswith("PORTAL-"):
+        quote_data["externalDocumentNumber"] = cleaned_po[:35]
     bc_quote = bc_client.create_sales_quote(quote_data)
     if not bc_quote:
         raise HTTPException(
@@ -2342,15 +2344,14 @@ def _edit_bc_quote_lines(
     if not bc_quote_id:
         raise HTTPException(400, "Quote has no BC reference to edit")
 
-    # Keep External Document No. in sync with the customer's PO. The PO is only
-    # stamped at quote-creation time, so a PO typed (or corrected) after the BC
-    # quote already exists would otherwise stay as the PORTAL-<id> fallback all
-    # the way through to the sales order. Non-fatal: never fail an edit over it.
-    new_po = (new_config_data or {}).get("poNumber")
-    old_po = (config.config_data or {}).get("poNumber")
-    if new_po and new_po != old_po:
+    # Keep External Document No. in sync with the customer's PO. The PO is
+    # stamped when the customer types one. PORTAL-<id> is never written.
+    # Non-fatal: never fail an edit over it.
+    new_po = str((new_config_data or {}).get("poNumber") or "").strip()
+    old_po = str((config.config_data or {}).get("poNumber") or "").strip()
+    if new_po and new_po != old_po and not new_po.upper().startswith("PORTAL-"):
         try:
-            bc_client.update_sales_quote(bc_quote_id, {"externalDocumentNumber": new_po})
+            bc_client.update_sales_quote(bc_quote_id, {"externalDocumentNumber": new_po[:35]})
             logger.info(f"Updated External Document No. on {bc_quote_number} to '{new_po}'")
         except Exception as po_err:
             logger.warning(f"Could not update External Document No. on {bc_quote_number}: {po_err}")
@@ -3584,16 +3585,30 @@ def submit_saved_quote(
     return _config_to_response(config, db)
 
 
+class ConvertQuoteRequest(BaseModel):
+    customer_po: Optional[str] = None
+
+
+def _raise_history_error(exc) -> None:
+    from app.services.customer_quote_history import QuoteHistoryError
+    if isinstance(exc, QuoteHistoryError):
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    raise exc
+
+
 @router.post("/saved-quotes/{config_id}/place-order")
 def place_order_from_quote(
     config_id: int,
+    body: Optional[ConvertQuoteRequest] = None,
     current_user: User = Depends(get_current_customer),
     db: Session = Depends(get_db)
 ):
     """
     Convert a priced/submitted quote to a sales order via BC's makeOrder action.
-    Auto-converts immediately (no admin approval gate).
+    A customer PO or job tag is required.
     """
+    from app.services.customer_quote_history import convert_quote_with_po
+
     config = db.query(SavedQuoteConfig).filter(
         SavedQuoteConfig.id == config_id,
         SavedQuoteConfig.user_id.in_(_company_user_ids(current_user, db)),
@@ -3611,130 +3626,16 @@ def place_order_from_quote(
             detail="This quote has not been priced yet. Please get pricing first."
         )
 
-    if not current_user.bc_customer_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Your account is not linked to a Business Central customer."
-        )
-
-    # Check if an order already exists for this quote
-    existing_order = db.query(SalesOrder).filter(
-        SalesOrder.bc_quote_number == config.bc_quote_number
-    ).first()
-
-    if existing_order:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"An order has already been placed for this quote (Order #{existing_order.bc_order_number})"
-        )
-
     try:
-        # Convert quote to order in BC
-        # If makeOrder fails (delivery date not settable on v2.0 quotes entity),
-        # the client falls back to manual order creation with 6-week delivery date.
-        bc_order = bc_client.convert_quote_to_order(config.bc_quote_id)
-
-        bc_order_id = bc_order.get("id")
-        bc_order_number = bc_order.get("number")
-        total_amount = bc_order.get("totalAmountIncludingTax", 0)
-
-        # Parse delivery date from BC order response
-        bc_delivery_date = None
-        raw_delivery = bc_order.get("requestedDeliveryDate")
-        if raw_delivery and raw_delivery != "0001-01-01":
-            try:
-                bc_delivery_date = datetime.strptime(raw_delivery[:10], "%Y-%m-%d")
-            except (ValueError, TypeError):
-                pass
-
-        # Create local SalesOrder record
-        sales_order = SalesOrder(
-            quote_request_id=None,  # Portal-originated, not from email QuoteRequest
-            bc_order_id=bc_order_id,
-            bc_order_number=bc_order_number,
-            bc_quote_number=config.bc_quote_number,
-            customer_id=current_user.bc_customer_id,
-            bc_customer_id=current_user.bc_customer_id,
-            customer_name=current_user.name,
-            customer_email=current_user.email,
-            status=OrderStatus.CONFIRMED,
-            total_amount=total_amount,
-            currency="CAD",
-            order_date=datetime.utcnow(),
-            confirmed_at=datetime.utcnow(),
-            requested_delivery_date=bc_delivery_date,
+        return convert_quote_with_po(
+            db,
+            current_user,
+            config.bc_quote_id,
+            body.customer_po if body else None,
+            config=config,
         )
-        db.add(sales_order)
-
-        # Mark as submitted if not already
-        if not config.is_submitted:
-            config.is_submitted = True
-            config.submitted_at = datetime.utcnow()
-
-        db.commit()
-        db.refresh(sales_order)
-
-        logger.info(
-            f"Order placed from quote: config {config_id}, "
-            f"BC Order {bc_order_number}, Amount: {total_amount}"
-        )
-
-        return {
-            "success": True,
-            "order_id": sales_order.id,
-            "bc_order_number": bc_order_number,
-            "total_amount": float(total_amount) if total_amount else None,
-            "requested_delivery_date": bc_delivery_date.strftime("%B %d, %Y") if bc_delivery_date else None,
-            "message": f"Order {bc_order_number} placed successfully!"
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        error_msg = str(e)
-        logger.error(f"Error placing order from quote config {config_id}: {error_msg}", exc_info=True)
-
-        # Quote not found — likely generated against a different BC environment
-        # (e.g., sandbox). Clear the stale quote ID so the customer can re-price.
-        if "404" in error_msg or "Not Found" in error_msg or "not found" in error_msg.lower():
-            config.bc_quote_id = None
-            config.bc_quote_number = None
-            config.bc_line_map = None
-            config.is_submitted = False
-            db.commit()
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Quote not found in Business Central — it may have been generated "
-                    "against a different environment. Please click 'Get Pricing' to "
-                    "generate a fresh quote, then place the order again."
-                )
-            )
-
-        if "DialogException" in error_msg:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Business Central error: {error_msg}"
-            )
-
-        if "50005" in error_msg:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="This quote cannot be converted to an order. It may have already been converted or archived."
-            )
-
-        # Surface BC error detail if present (after "| BC:" marker)
-        if "| BC:" in error_msg:
-            bc_detail = error_msg.split("| BC:", 1)[1].strip()
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Business Central error: {bc_detail}"
-            )
-
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to place order: {error_msg}"
-        )
+    except Exception as exc:
+        _raise_history_error(exc)
 
 
 # ============================================================================
@@ -3801,6 +3702,71 @@ def generate_framing_drawing_endpoint(
 
 
 # ============================================================================
+# QUOTE HISTORY, REPRICE, AND CONVERSION
+# ============================================================================
+
+@router.get("/quotes/history")
+def list_customer_quote_history(
+    months: int = 6,
+    current_user: User = Depends(get_current_customer),
+    db: Session = Depends(get_db),
+):
+    """Six-month BC quote history for the logged-in customer's business."""
+    from app.services.customer_quote_history import list_quote_history
+
+    try:
+        return list_quote_history(db, current_user, months=months)
+    except Exception as exc:
+        _raise_history_error(exc)
+
+
+@router.post("/quotes/history/{quote_id}/reprice")
+def preview_customer_quote_reprice(
+    quote_id: str,
+    current_user: User = Depends(get_current_customer),
+    db: Session = Depends(get_db),
+):
+    """Read-only old-vs-new pricing preview. Does not write a BC quote."""
+    from app.services.customer_quote_history import preview_reprice
+
+    try:
+        return preview_reprice(db, current_user, quote_id)
+    except Exception as exc:
+        _raise_history_error(exc)
+
+
+@router.post("/quotes/history/{quote_id}/accept")
+def accept_customer_quote_reprice(
+    quote_id: str,
+    current_user: User = Depends(get_current_customer),
+    db: Session = Depends(get_db),
+):
+    """Create a new BC quote at current pricing. The original quote stays intact."""
+    from app.services.customer_quote_history import accept_reprice
+
+    try:
+        return accept_reprice(db, current_user, quote_id)
+    except Exception as exc:
+        _raise_history_error(exc)
+
+
+@router.post("/quotes/{quote_id}/convert")
+def convert_customer_quote(
+    quote_id: str,
+    body: ConvertQuoteRequest,
+    current_user: User = Depends(get_current_customer),
+    db: Session = Depends(get_db),
+):
+    """Convert a quote to an order. Requires a customer PO or job tag."""
+    from app.services.customer_quote_history import convert_quote_with_po
+
+    try:
+        return convert_quote_with_po(db, current_user, quote_id, body.customer_po)
+    except Exception as exc:
+        _raise_history_error(exc)
+
+
+# ============================================================================
 # BC QUOTES ENDPOINTS
 # ============================================================================
 
@@ -3831,7 +3797,10 @@ def list_bc_quotes(
         ]
     except Exception as e:
         logger.error(f"Error fetching BC quotes: {e}")
-        return []
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Business Central is busy — retry",
+        )
 
 
 def _customer_output_map(quote_number: Optional[str]):
@@ -4902,6 +4871,7 @@ class CartQuoteRequest(BaseModel):
 
 class CartPlaceOrderRequest(BaseModel):
     bc_quote_id: str
+    customer_po: Optional[str] = None
 
 
 @router.post("/cart/quote")
@@ -5098,12 +5068,9 @@ def place_order_from_cart(
 ):
     """
     Convert a cart BC quote to a sales order.
+    A customer PO or job tag is required.
     """
-    if not current_user.bc_customer_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Your account is not linked to a Business Central customer."
-        )
+    from app.services.customer_quote_history import convert_quote_with_po
 
     if not body.bc_quote_id:
         raise HTTPException(
@@ -5112,98 +5079,6 @@ def place_order_from_cart(
         )
 
     try:
-        # Verify quote exists and belongs to customer
-        quote = bc_client.get_sales_quote(body.bc_quote_id)
-        if not quote:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Quote not found"
-            )
-        if quote.get("customerId") != current_user.bc_customer_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This quote does not belong to your account."
-            )
-
-        bc_quote_number = quote.get("number")
-
-        # Check for existing order
-        existing_order = db.query(SalesOrder).filter(
-            SalesOrder.bc_quote_number == bc_quote_number
-        ).first()
-        if existing_order:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"An order already exists for this quote (Order #{existing_order.bc_order_number})"
-            )
-
-        # Convert quote to order
-        bc_order = bc_client.convert_quote_to_order(body.bc_quote_id)
-
-        bc_order_id = bc_order.get("id")
-        bc_order_number = bc_order.get("number")
-        total_amount = bc_order.get("totalAmountIncludingTax", 0)
-
-        # Parse delivery date
-        bc_delivery_date = None
-        raw_delivery = bc_order.get("requestedDeliveryDate")
-        if raw_delivery and raw_delivery != "0001-01-01":
-            try:
-                bc_delivery_date = datetime.strptime(raw_delivery[:10], "%Y-%m-%d")
-            except (ValueError, TypeError):
-                pass
-
-        # Create local SalesOrder record
-        sales_order = SalesOrder(
-            quote_request_id=None,
-            bc_order_id=bc_order_id,
-            bc_order_number=bc_order_number,
-            bc_quote_number=bc_quote_number,
-            customer_id=current_user.bc_customer_id,
-            bc_customer_id=current_user.bc_customer_id,
-            customer_name=current_user.name,
-            customer_email=current_user.email,
-            status=OrderStatus.CONFIRMED,
-            total_amount=total_amount,
-            currency="CAD",
-            order_date=datetime.utcnow(),
-            confirmed_at=datetime.utcnow(),
-            requested_delivery_date=bc_delivery_date,
-        )
-        db.add(sales_order)
-        db.commit()
-        db.refresh(sales_order)
-
-        logger.info(
-            f"Cart order placed: BC Order {bc_order_number}, Amount: {total_amount}"
-        )
-
-        return {
-            "success": True,
-            "order_id": sales_order.id,
-            "bc_order_number": bc_order_number,
-            "total_amount": float(total_amount) if total_amount else None,
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        error_msg = str(e)
-        logger.error(f"Error placing cart order: {error_msg}", exc_info=True)
-
-        if "404" in error_msg or "not found" in error_msg.lower():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Quote not found in Business Central. It may have expired or been deleted."
-            )
-
-        if "DialogException" in error_msg or "50005" in error_msg:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="This quote cannot be converted to an order. It may have already been converted."
-            )
-
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to place order: {error_msg}"
-        )
+        return convert_quote_with_po(db, current_user, body.bc_quote_id, body.customer_po)
+    except Exception as exc:
+        _raise_history_error(exc)

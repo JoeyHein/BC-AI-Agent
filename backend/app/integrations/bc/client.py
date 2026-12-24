@@ -54,6 +54,14 @@ PURCHASE_ORDER_RECEIVE_ACTION = "Microsoft.NAV.Receive"
 PURCHASE_ORDER_RECEIPT_LOOKUP_ACTION = "Microsoft.NAV.FindReceipt"
 
 
+class BCClientError(RuntimeError):
+    """A Business Central request failed. Callers must not treat this as an empty list."""
+
+    def __init__(self, message: str, *, status_code: Optional[int] = None):
+        self.status_code = status_code
+        super().__init__(message)
+
+
 class PurchaseOrderReleaseNotPublished(RuntimeError):
     """The OPENDC purchase-order release page is not callable in this company."""
 
@@ -868,6 +876,26 @@ class BusinessCentralClient:
         cid = company_id or self.company_id
         result = self._make_request("GET", f"companies({cid})/salesQuotes?$top={top}")
         return result.get("value", [])
+
+    def list_all_sales_quotes(
+        self,
+        company_id: Optional[str] = None,
+        *,
+        document_date_from: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Every sales quote, following ``@odata.nextLink``.
+
+        ``document_date_from`` is an ISO date (YYYY-MM-DD). Failures raise
+        ``BCClientError`` so a short page cannot look like a complete set.
+        """
+        cid = company_id or self.company_id
+        url = f"{self.base_url}/companies({cid})/salesQuotes?$orderby=documentDate desc"
+        if document_date_from:
+            url += f"&$filter=documentDate ge {document_date_from}"
+        try:
+            return self._paginate_v2(url, "sales quotes", strict=True)
+        except Exception as exc:
+            raise BCClientError(f"Business Central quote list failed: {exc}") from exc
 
     def list_sales_quotes(self, search: Optional[str] = None, skip: int = 0,
                            top: int = 50, company_id: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -2424,19 +2452,28 @@ class BusinessCentralClient:
         """
         Get all sales quotes for a specific customer.
 
+        Follows ``@odata.nextLink`` so a customer with more than one page is
+        not truncated at ``$top``. Failures raise ``BCClientError`` instead of
+        returning an empty list.
+
         Args:
             bc_customer_id: The BC customer ID
             company_id: Optional company ID
+            top: Unused. Kept so existing callers stay compatible.
 
         Returns:
             List of sales quotes for the customer
         """
         cid = company_id or self.company_id
-        result = self._make_request(
-            "GET",
-            f"companies({cid})/salesQuotes?$filter=customerId eq {bc_customer_id}&$top={top}&$orderby=documentDate desc"
+        safe_id = str(bc_customer_id or "").replace("'", "''")
+        url = (
+            f"{self.base_url}/companies({cid})/salesQuotes"
+            f"?$filter=customerId eq {safe_id}&$orderby=documentDate desc"
         )
-        return result.get("value", [])
+        try:
+            return self._paginate_v2(url, "customer sales quotes", strict=True)
+        except Exception as exc:
+            raise BCClientError(f"Business Central customer quotes failed: {exc}") from exc
 
     def get_customer_orders(self, bc_customer_id: str, company_id: Optional[str] = None,
                            top: int = 100) -> List[Dict[str, Any]]:

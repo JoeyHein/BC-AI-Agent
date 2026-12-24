@@ -307,6 +307,29 @@ class SchedulerService:
         logger.info("✓ Scheduled: KPI dashboard snapshot 00:10 America/Edmonton")
         self._schedule_kpi_catchup()
 
+        # Customer quote history — hourly through the work day, plus a nightly
+        # full pass. Mirrors portal and staff BC sales quotes for the portal.
+        self.scheduler.add_job(
+            func=self._customer_quote_history_job,
+            trigger=CronTrigger(
+                hour="7-18",
+                minute=20,
+                timezone="America/Edmonton",
+            ),
+            id="customer_quote_history_hourly",
+            name="Customer quote history — hourly BC sales quote mirror",
+            replace_existing=True,
+        )
+        logger.info("✓ Scheduled: Customer quote history hourly at :20, 07:20-18:20 America/Edmonton")
+        self.scheduler.add_job(
+            func=self._customer_quote_history_job,
+            trigger=CronTrigger(hour=1, minute=40, timezone="America/Edmonton"),
+            id="customer_quote_history_nightly",
+            name="Customer quote history — nightly BC sales quote mirror",
+            replace_existing=True,
+        )
+        logger.info("✓ Scheduled: Customer quote history nightly 01:40 America/Edmonton")
+
         # Start scheduler
         self.scheduler.start()
         self.is_running = True
@@ -906,6 +929,27 @@ class SchedulerService:
             logger.info("KPI snapshot job stored %s", ", ".join(done) or "nothing new")
         except Exception as e:
             logger.error(f"KPI snapshot job failed: {e}", exc_info=True)
+        finally:
+            if db is not None:
+                try:
+                    db.close()
+                except Exception:
+                    pass
+
+    def _customer_quote_history_job(self):
+        """Mirror recent Business Central sales quotes for the customer portal."""
+        db = None
+        try:
+            from app.services.customer_quote_history import sync_customer_quote_history
+            db = SessionLocal()
+            summary = sync_customer_quote_history(db)
+            logger.info(
+                "Customer quote history sync: %s upserted, %s linked",
+                summary.get("upserted", 0),
+                summary.get("linked", 0),
+            )
+        except Exception as e:
+            logger.error(f"Customer quote history sync failed: {e}", exc_info=True)
         finally:
             if db is not None:
                 try:

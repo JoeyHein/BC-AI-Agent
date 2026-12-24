@@ -342,8 +342,7 @@ function QuoteBuilder() {
       // Save the quote first if not yet saved
       let quoteId = savedQuoteId
       // config_data is written whole here — poNumber MUST be included or the
-      // customer's PO is wiped before /get-pricing reads it, and BC gets the
-      // PORTAL-<id> fallback in External Document No. instead.
+      // customer's PO is wiped before /get-pricing reads it.
       const configData = {
         doors: doors.map(({ _touched, explicitFields, ...door }) => door),
         deliveryType,
