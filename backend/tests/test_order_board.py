@@ -20,6 +20,7 @@ from sqlalchemy.pool import StaticPool
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.api.order_board import router
+from app.api.staff_service_key_middleware import staff_service_key_middleware
 from app.db.database import get_db as database_get_db
 from app.db.models import (
     OrderBoardAckReminder,
@@ -31,10 +32,19 @@ from app.db.models import (
     OrderBoardPoLink,
     OrderBoardPoNote,
     OrderBoardSyncRun,
+    StaffServiceKey,
+    StaffServiceKeyAudit,
     User,
     UserRole,
 )
+from app.services import staff_service_keys_service as staff_keys
 from app.services.auth_service import AuthService
+from app.services.staff_service_keys_service import (
+    AUTOMATION_SCOPES,
+    ORDER_BOARD,
+    ORDER_BOARD_READ,
+    create_key,
+)
 from app.services.order_board_kiosk import create_token, revoke_token
 from app.services.order_board_service import (
     clear_order_board_cache,
@@ -713,7 +723,7 @@ class TestReadsAndCache:
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
     engine = create_engine(
         "sqlite://",
         future=True,
@@ -731,6 +741,8 @@ def client():
         OrderBoardPoNote.__table__,
         OrderBoardIgnoredPo.__table__,
         OrderBoardSyncRun.__table__,
+        StaffServiceKey.__table__,
+        StaffServiceKeyAudit.__table__,
     ):
         table.create(engine, checkfirst=True)
     Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -762,6 +774,11 @@ def client():
     db.commit()
     db.close()
 
+    def new_session():
+        return Session()
+
+    monkeypatch.setattr(staff_keys, "new_session", new_session)
+
     def _override():
         scoped = Session()
         try:
@@ -770,6 +787,7 @@ def client():
             scoped.close()
 
     app = FastAPI()
+    app.middleware("http")(staff_service_key_middleware)
     app.include_router(router)
     app.dependency_overrides[database_get_db] = _override
     test_client = TestClient(app)
@@ -788,6 +806,21 @@ def _token_for(client, email):
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
+
+
+def _mint_key(client, scopes):
+    db = client.session_factory()
+    try:
+        admin = db.query(User).filter(User.email == "joey@opendc.ca").one()
+        _row, plaintext = create_key(
+            db,
+            name="Order board test",
+            created_by_user_id=admin.id,
+            scopes=scopes,
+        )
+        return plaintext
+    finally:
+        db.close()
 
 
 def _snapshot(client, monkeypatch=None):
@@ -923,6 +956,73 @@ class TestOrderBoardApi:
         kept = next(item for item in again.json()["rows"] if item["sales_order"] == "SO-001410")
         assert kept["stock"] == "partial"
         assert kept["note"] == "All in stock except the tracks"
+
+    def test_service_key_can_read_the_board_and_communications(self, client):
+        _snapshot(client)
+        plaintext = _mint_key(client, list(AUTOMATION_SCOPES) + [ORDER_BOARD_READ, ORDER_BOARD])
+
+        for headers in (_auth(plaintext), {"X-API-Key": plaintext}):
+            board = client.get("/api/order-board", headers=headers)
+            assert board.status_code == 200, board.text
+            assert board.json()["sales_order_count"] == 2
+            comms = client.get(
+                "/api/order-board/communications",
+                params={"po": "PO-001136"},
+                headers=headers,
+            )
+            assert comms.status_code == 200, comms.text
+            assert comms.json()["po_number"] == "PO-001136"
+            assert comms.json()["communications"] == []
+
+        saved = client.patch(
+            "/api/order-board/orders/SO-001410",
+            headers=_auth(plaintext),
+            json={"stock": "partial", "note": "Service key"},
+        )
+        assert saved.status_code == 200, saved.text
+
+        viewer = _token_for(client, "view@opendc.ca")
+        staff = client.get("/api/order-board", headers=_auth(viewer))
+        assert staff.status_code == 200, staff.text
+
+    def test_service_key_read_rejects_missing_scope_and_bad_keys(self, client):
+        _snapshot(client)
+        scoped = _mint_key(client, ["orders:read"])
+        denied = client.get("/api/order-board", headers=_auth(scoped))
+        assert denied.status_code == 403
+        assert denied.json()["detail"] == "This service key does not include permission for this route."
+        denied_comms = client.get(
+            "/api/order-board/communications",
+            params={"po": "PO-001136"},
+            headers={"X-API-Key": scoped},
+        )
+        assert denied_comms.status_code == 403
+        assert denied_comms.json()["detail"] == "This service key does not include permission for this route."
+
+        read_only = _mint_key(client, [ORDER_BOARD_READ])
+        board = client.get("/api/order-board", headers=_auth(read_only))
+        assert board.status_code == 200, board.text
+        blocked = client.patch(
+            "/api/order-board/orders/SO-001410",
+            headers=_auth(read_only),
+            json={"stock": "full", "note": "nope"},
+        )
+        assert blocked.status_code == 403
+        assert blocked.json()["detail"] == "This service key does not include permission for this route."
+
+        elevated = client.get("/api/order-board/elevated", headers=_auth(read_only))
+        assert elevated.status_code == 403
+        assert elevated.json()["detail"] == "This service key is not allowed to call this route."
+
+        invalid = client.get(
+            "/api/order-board",
+            headers=_auth("osk_live_this_key_is_not_real_0001"),
+        )
+        assert invalid.status_code == 401
+        assert invalid.json()["detail"] == "Invalid API key"
+
+        missing = client.get("/api/order-board")
+        assert missing.status_code == 401
 
     def test_revoke_helper_is_idempotent(self, client):
         db = client.session_factory()

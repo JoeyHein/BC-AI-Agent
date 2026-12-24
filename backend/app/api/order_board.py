@@ -1,7 +1,8 @@
 """Order board routes.
 
 GET /api/order-board is the read. A staff login with sales-order access
-can open it, and so can a kiosk token (query ``kiosk`` or header
+can open it, a staff service key with ``order_board:read`` can open it,
+and so can a kiosk token (query ``kiosk`` or header
 ``X-Order-Board-Token``). The kiosk token cannot save a stock mark or
 mint another token.
 
@@ -13,10 +14,11 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.api.staff_principal import require_staff
+from app.api.staff_principal import require_staff, service_user_if_key
 from app.db.database import get_db
 from app.db.models import User
 from app.services.auth_service import auth_service
@@ -99,6 +101,10 @@ def _staff_user(request: Request, db: Session) -> User:
             detail="Not authenticated",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+    service_user = service_user_if_key(request, credentials, db)
+    if service_user is not None:
+        return service_user
     payload = auth_service.decode_token(token)
     if not payload:
         raise HTTPException(
@@ -126,7 +132,7 @@ def _staff_user(request: Request, db: Session) -> User:
 
 
 def _require_reader(request: Request, db: Session) -> None:
-    """Kiosk token, or a staff login that can see sales orders."""
+    """Kiosk token, a staff login that can see sales orders, or a service key."""
     kiosk = _presented_kiosk_token(request)
     if kiosk:
         decision = authenticate(db, kiosk)
@@ -264,7 +270,7 @@ def order_board_communications(
     po: str = "",
     db: Session = Depends(get_db),
 ):
-    """Emails about one purchase order. Staff or the TV token can read them."""
+    """Emails about one purchase order. Staff, a service key, or the TV token can read them."""
     _require_reader(request, db)
     from app.db.models import OrderBoardCommunication
     from app.services.order_board_ack import public_communication
