@@ -68,17 +68,17 @@ LEGEND = (
     {
         "colour": "blue",
         "label": "PO sent",
-        "detail": "The purchase order was released, or the vendor has acknowledged it, or an email is on file.",
+        "detail": "The purchase order was released, or the vendor has acknowledged it, or an email is on file. A partial receipt stays here until every line is received, unless a packing slip is already in.",
     },
     {
         "colour": "purple",
         "label": "Upwardor shipped",
-        "detail": "Upwardor has shipped and the packing slip is in. Not yet received.",
+        "detail": "The packing slip is in and the purchase order is not fully received. A partial receipt stays purple until every line is received.",
     },
     {
         "colour": "green",
         "label": "Stock or received",
-        "detail": "Marked all from stock, or the purchase-order lines are received.",
+        "detail": "Marked all from stock, or every purchase-order quantity line is fully received. A partial receipt is not green.",
     },
 )
 
@@ -321,12 +321,16 @@ def classify_row(
     received: bool,
     upwardor: bool,
     packing_slip_in: bool,
+    partial: bool = False,
 ) -> tuple:
     """Return ``(colour, badges)``.
 
     All-from-stock is green even when no purchase order exists.
     Part-from-stock is a badge. With no purchase order the row stays red,
     because the rest still has to be ordered (tracks on SO-001410).
+    ``received`` means every quantity line is fully received. A partial
+    receipt is not green: a packing slip keeps the row purple, otherwise
+    a sent purchase order stays blue.
     """
     stock = stock if stock in STOCK_VALUES else STOCK_NONE
     badges: list = []
@@ -340,6 +344,8 @@ def classify_row(
     if has_po and received:
         badges.append("Received")
         return "green", badges
+    if has_po and partial:
+        badges.append("Partial receipt")
     if has_po and sent and packing_slip_in:
         badges.append("Upwardor shipped" if upwardor else "Shipped")
         return "purple", badges
@@ -386,6 +392,25 @@ def po_expected_date(po: Optional[dict]):
 
 
 _ACK_TOKEN = re.compile(r"\bS-?\s*ORD\s*(\d{3,8})\b", re.IGNORECASE)
+_PO_TOKEN = re.compile(r"\bPO-?\s*(\d{3,8})\b", re.IGNORECASE)
+_SHIP_DOCUMENT_RE = re.compile(r"packing\s*slip|pack(?:ing)?\s*list|on the truck", re.IGNORECASE)
+_SHIPPED_WORD_RE = re.compile(r"\bshipped\b", re.IGNORECASE)
+_SHIP_NEGATION_RE = re.compile(
+    r"(?:"
+    r"not(?:\s+yet)?|"
+    r"never|"
+    r"no|"
+    r"hasn't|has\s+not|"
+    r"haven't|have\s+not|"
+    r"isn't|is\s+not|"
+    r"wasn't|was\s+not|"
+    r"won't|will\s+not|"
+    r"will(?:\s+be)?|"
+    r"to\s+be|"
+    r"yet\s+to\s+be"
+    r")\s+$",
+    re.IGNORECASE,
+)
 
 
 def ack_token(text: str) -> str:
@@ -394,6 +419,112 @@ def ack_token(text: str) -> str:
     if not match:
         return ""
     return f"S-ORD{match.group(1)}"
+
+
+def ack_tokens_in(text: str) -> list:
+    """Every distinct S-ORD acknowledgement named in the text, in order."""
+    found = []
+    for match in _ACK_TOKEN.finditer(text or ""):
+        token = f"S-ORD{match.group(1)}"
+        if token not in found:
+            found.append(token)
+    return found
+
+
+def ack_digits(value: str) -> str:
+    """Digits of an S-ORD acknowledgement, so S-ORD 117227 and S-ORD117227 match."""
+    token = ack_token(value or "")
+    return token[5:] if token else ""
+
+
+def shipping_mentioned(text: str) -> bool:
+    """True when the mail is a ship notice, not a negated or future tense.
+
+    ``packing slip``, ``pack list``, and ``on the truck`` count. The word
+    ``shipped`` counts only when it is not negated or promised later, so
+    ``not yet shipped``, ``hasn't shipped``, ``will be shipped``, and
+    ``unshipped`` do not mark a packing slip.
+    """
+    blob = text or ""
+    if _SHIP_DOCUMENT_RE.search(blob):
+        return True
+    for match in _SHIPPED_WORD_RE.finditer(blob):
+        prefix = blob[max(0, match.start() - 32): match.start()]
+        if _SHIP_NEGATION_RE.search(prefix):
+            continue
+        return True
+    return False
+
+
+def _line_span(blob: str, pos: int) -> tuple:
+    start = blob.rfind("\n", 0, pos) + 1
+    end = blob.find("\n", pos)
+    return start, len(blob) if end < 0 else end
+
+
+def associated_ack(text: str, po_number: str) -> str:
+    """S-ORD acknowledgement that belongs to one purchase order in the same mail.
+
+    Same-line matches win, then the section from this purchase order until
+    the next different purchase order, then a nearest acknowledgement whose
+    closest purchase order is this one. The first S-ORD in the whole email
+    is not copied onto every purchase order.
+    """
+    blob = text or ""
+    wanted = po_key(po_number)
+    if not wanted:
+        return ""
+    po_matches = list(_PO_TOKEN.finditer(blob))
+    ack_matches = list(_ACK_TOKEN.finditer(blob))
+    if not ack_matches:
+        return ""
+    own = [match for match in po_matches if po_key(f"PO-{match.group(1)}") == wanted]
+    others = [match for match in po_matches if po_key(f"PO-{match.group(1)}") != wanted]
+    if not own:
+        unique_pos = {po_key(f"PO-{match.group(1)}") for match in po_matches}
+        unique_acks = {match.group(1) for match in ack_matches}
+        if not unique_pos and len(unique_acks) == 1:
+            return f"S-ORD{ack_matches[0].group(1)}"
+        return ""
+
+    same_line = []
+    for po in own:
+        line_start, line_end = _line_span(blob, po.start())
+        for ack in ack_matches:
+            if line_start <= ack.start() < line_end:
+                same_line.append((abs(ack.start() - po.start()), ack))
+    if same_line:
+        same_line.sort(key=lambda item: item[0])
+        return f"S-ORD{same_line[0][1].group(1)}"
+
+    for po in own:
+        later = [match.start() for match in others if match.start() > po.start()]
+        earlier = [match.end() for match in others if match.end() <= po.start()]
+        start = max(earlier) if earlier else 0
+        end = min(later) if later else len(blob)
+        section = [ack for ack in ack_matches if start <= ack.start() < end]
+        if section:
+            chosen = min(section, key=lambda ack: abs(ack.start() - po.start()))
+            return f"S-ORD{chosen.group(1)}"
+
+    unique_pos = {po_key(f"PO-{match.group(1)}") for match in po_matches}
+    unique_acks = {match.group(1) for match in ack_matches}
+    if len(unique_pos) == 1 and len(unique_acks) == 1:
+        return f"S-ORD{ack_matches[0].group(1)}"
+
+    best = None
+    best_dist = None
+    for ack in ack_matches:
+        closest = min(po_matches, key=lambda match: abs(match.start() - ack.start()))
+        if po_key(f"PO-{closest.group(1)}") != wanted:
+            continue
+        dist = abs(closest.start() - ack.start())
+        if best is None or dist < best_dist:
+            best = ack
+            best_dist = dist
+    if best is None:
+        return ""
+    return f"S-ORD{best.group(1)}"
 
 
 def resolve_ack(override: str, work_description: str, synced_ack: str) -> tuple:
@@ -564,6 +695,7 @@ def build_board(
                 received=received,
                 upwardor=upwardor,
                 packing_slip_in=slip_in,
+                partial=received_label == "Partial",
             )
             if credit and "Credit" not in badges:
                 badges.append("Credit")
@@ -685,6 +817,7 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
         for link in related:
             has_po = link is not None
             received = bool(link) and link.get("received_status") == "Received"
+            partial = bool(link) and link.get("received_status") == "Partial"
             sent = bool(link) and bool(link.get("po_sent"))
             upwardor = bool(link) and bool(link.get("upwardor"))
             slip_in = bool(link) and bool(link.get("packing_slip_in"))
@@ -695,6 +828,7 @@ def board_from_records(orders: list, links: list, *, generated_at: Optional[date
                 received=received,
                 upwardor=upwardor,
                 packing_slip_in=slip_in,
+                partial=partial,
             )
             if credit and "Credit" not in badges:
                 badges.append("Credit")

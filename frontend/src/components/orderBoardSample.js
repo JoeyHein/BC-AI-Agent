@@ -342,8 +342,9 @@ function recolour(row) {
   if (row.purchase_order && row.received_status === 'Received') {
     return decorate({ ...row, colour: 'green', badges: [...badges, 'Received', ...credit] })
   }
-  if (row.purchase_order && row.po_sent && row.upwardor && row.packing_slip_in) {
-    return decorate({ ...row, colour: 'purple', badges: [...badges, 'Upwardor shipped', ...credit] })
+  if (row.purchase_order && row.received_status === 'Partial') badges.push('Partial receipt')
+  if (row.purchase_order && row.po_sent && row.packing_slip_in) {
+    return decorate({ ...row, colour: 'purple', badges: [...badges, row.upwardor ? 'Upwardor shipped' : 'Shipped', ...credit] })
   }
   if (row.purchase_order && row.po_sent) {
     return decorate({ ...row, colour: 'blue', badges: [...badges, 'PO sent', ...credit] })

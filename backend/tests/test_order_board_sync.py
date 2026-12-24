@@ -29,6 +29,7 @@ from app.services.order_board_sync import (
     apply_snapshot,
     import_overrides,
     run_sync,
+    scan_ack_evidence,
     scan_messages,
     sync_status,
 )
@@ -125,6 +126,62 @@ class TestMailAndSync:
         assert slot["packing_slip_in"] is True
         assert slot["po_sent"] is True
 
+    def test_each_purchase_order_keeps_its_own_acknowledgement(self):
+        found = scan_messages([{
+            "folder": "inbox",
+            "subject": "Acknowledgements",
+            "bodyPreview": "PO-001138 Ack: S-ORD117227\nPO-001131 Ack: S-ORD117209",
+            "receivedDateTime": "2026-12-10T12:00:00Z",
+            "from_address": "mpadda@upwardor.com",
+        }])
+        assert found["1138"]["vendor_ack"] == "S-ORD 117227"
+        assert found["1131"]["vendor_ack"] == "S-ORD 117209"
+
+    def test_acknowledgement_on_the_next_line_stays_with_its_purchase_order(self):
+        found = scan_messages([{
+            "folder": "inbox",
+            "subject": "Order confirmations",
+            "bodyPreview": "PO-001138\nS-ORD117227\nPO-001131\nS-ORD117209",
+            "receivedDateTime": "2026-12-10T12:00:00Z",
+            "from_address": "mpadda@upwardor.com",
+        }])
+        assert found["1138"]["vendor_ack"] == "S-ORD 117227"
+        assert found["1131"]["vendor_ack"] == "S-ORD 117209"
+
+    def test_s_ord_only_packing_slip_is_kept_as_ack_evidence(self):
+        found = scan_ack_evidence([{
+            "folder": "inbox",
+            "subject": "Packing slip S-ORD117227",
+            "bodyPreview": "Packing slip attached for S-ORD117227",
+            "receivedDateTime": "2026-12-11T12:00:00Z",
+            "from_address": "mpadda@upwardor.com",
+        }])
+        assert found["117227"]["packing_slip_in"] is True
+        assert scan_messages([{
+            "folder": "inbox",
+            "subject": "Packing slip S-ORD117227",
+            "bodyPreview": "Packing slip attached for S-ORD117227",
+            "receivedDateTime": "2026-12-11T12:00:00Z",
+            "from_address": "mpadda@upwardor.com",
+        }]) == {}
+
+    def test_negated_and_future_shipped_text_is_not_a_packing_slip(self):
+        for body in (
+            "This order has not yet shipped",
+            "The door hasn't shipped",
+            "We will ship next week",
+            "Item is unshipped",
+            "Will be shipped Friday",
+        ):
+            found = scan_messages([{
+                "folder": "inbox",
+                "subject": "PO-001136",
+                "bodyPreview": body,
+                "receivedDateTime": "2026-12-10T12:00:00Z",
+                "from_address": "mpadda@upwardor.com",
+            }])
+            assert found["1136"].get("packing_slip_in") is not True, body
+
     def test_sync_is_idempotent_and_keeps_staff_edits(self, db):
         db.add(OrderBoardOverride(so_number="SO-001410", stock="partial", note="Tracks only"))
         db.commit()
@@ -162,7 +219,7 @@ class TestMailAndSync:
         assert visible["stock"] == "partial"
         assert visible["note"] == "Tracks only"
 
-    def test_receipt_marks_received_and_mail_does_not_set_the_send_date(self, db):
+    def test_receipt_header_does_not_mark_an_open_purchase_order_received(self, db):
         messages = [{
             "folder": "sent",
             "subject": "PO 1136",
@@ -183,9 +240,9 @@ class TestMailAndSync:
         assert link.po_sent is True
         assert link.po_sent_on is None
         assert link.email_sent_at == datetime(2026, 12, 9, 15, 0)
-        assert link.received_status == "Received"
+        assert link.received_status == "Not received"
         board = assemble(db, now=NOW)
-        assert board["rows"][0]["colour"] == "green"
+        assert board["rows"][0]["colour"] == "blue"
 
     def test_open_status_keeps_the_purchase_order_date(self, db):
         apply_snapshot(
@@ -533,3 +590,181 @@ class TestPurchaseOrderMatching:
             ).all()
         }
         assert hidden == {"PO-001146", "PO-001163", "PO-001175"}
+
+
+class TestPackingSlipsAndReceipts:
+    def test_s_ord_packing_slip_marks_the_linked_purchase_orders(self, db):
+        first = _po("PO-001138", status="Open", description="Built from SO-001438")
+        first["vendorOrderNo"] = "S-ORD117227"
+        second = _po("PO-001131", status="Open", description="Built from SO-001431")
+        second["vendorOrderNo"] = "S-ORD117209"
+        apply_snapshot(
+            db,
+            [_so("SO-001438"), _so("SO-001431")],
+            [first, second],
+            [],
+            {},
+            [{
+                "folder": "inbox",
+                "subject": "Packing slips",
+                "bodyPreview": "Packing slip S-ORD117227 and packing slip S-ORD117209",
+                "receivedDateTime": "2026-12-11T12:00:00Z",
+                "from_address": "mpadda@upwardor.com",
+            }],
+            now=NOW,
+        )
+        by_po = {row.po_number: row for row in db.query(OrderBoardPoLink).all()}
+        assert by_po["PO-001138"].packing_slip_in is True
+        assert by_po["PO-001131"].packing_slip_in is True
+        board = assemble(db, now=NOW)
+        colours = {row["purchase_order"]: row["colour"] for row in board["rows"]}
+        assert colours == {"PO-001138": "purple", "PO-001131": "purple"}
+
+    def test_work_description_ack_resolves_an_s_ord_only_packing_slip(self, db):
+        apply_snapshot(
+            db,
+            [_so("SO-001438")],
+            [_po("PO-001138", status="Open", description="Built from SO-001438")],
+            [],
+            {"SO-001438": "PO-001138 (Upwardor) Ack: S-ORD117227"},
+            [{
+                "folder": "inbox",
+                "subject": "Packing slip",
+                "bodyPreview": "S-ORD117227 shipped",
+                "receivedDateTime": "2026-12-11T12:00:00Z",
+                "from_address": "mpadda@upwardor.com",
+            }],
+            now=NOW,
+        )
+        link = db.query(OrderBoardPoLink).one()
+        assert link.vendor_ack == "S-ORD117227"
+        assert link.packing_slip_in is True
+        assert assemble(db, now=NOW)["rows"][0]["colour"] == "purple"
+
+    def test_partial_receipt_is_not_fully_received(self, db):
+        purchase = _po("PO-001131", status="Open", description="Built from SO-001431")
+        purchase["purchaseOrderLines"] = [
+            {"lineType": "Item", "quantity": 4, "receivedQuantity": 2, "description": "Built from SO-001431"},
+            {"lineType": "Item", "quantity": 2, "receivedQuantity": 0, "description": "Tracks"},
+        ]
+        apply_snapshot(
+            db,
+            [_so("SO-001431")],
+            [purchase],
+            [{"orderNumber": "PO-001131", "postingDate": "2026-12-12"}],
+            {},
+            [],
+            now=NOW,
+        )
+        link = db.query(OrderBoardPoLink).one()
+        assert link.received_status == "Partial"
+        board = assemble(db, now=NOW)
+        row = board["rows"][0]
+        assert row["received_status"] == "Partial"
+        assert row["colour"] == "blue"
+        assert "Partial receipt" in row["badges"]
+        assert row["colour"] != "green"
+
+    def test_partial_upwardor_receipt_with_a_packing_slip_stays_purple(self, db):
+        purchase = _po("PO-001139", status="Open", description="Built from SO-001439")
+        purchase["purchaseOrderLines"][0]["receivedQuantity"] = 1
+        apply_snapshot(
+            db,
+            [_so("SO-001439")],
+            [purchase],
+            [{"orderNumber": "PO-001139", "postingDate": "2026-12-12"}],
+            {},
+            [{
+                "folder": "inbox",
+                "subject": "Packing slip PO-001139",
+                "bodyPreview": "Packing slip attached. Shipped.",
+                "receivedDateTime": "2026-12-11T12:00:00Z",
+                "from_address": "mpadda@upwardor.com",
+            }],
+            now=NOW,
+        )
+        link = db.query(OrderBoardPoLink).one()
+        assert link.received_status == "Partial"
+        assert link.packing_slip_in is True
+        row = assemble(db, now=NOW)["rows"][0]
+        assert row["colour"] == "purple"
+        assert "Partial receipt" in row["badges"]
+
+    def test_partial_non_upwardor_receipt_without_a_slip_stays_blue(self, db):
+        purchase = _po("PO-001140", status="Open", description="Built from SO-001440", vendor="Elton")
+        purchase["purchaseOrderLines"][0]["receivedQuantity"] = 1
+        apply_snapshot(
+            db,
+            [_so("SO-001440")],
+            [purchase],
+            [{"orderNumber": "PO-001140", "postingDate": "2026-12-12"}],
+            {},
+            [],
+            now=NOW,
+        )
+        row = assemble(db, now=NOW)["rows"][0]
+        assert row["received_status"] == "Partial"
+        assert row["colour"] == "blue"
+        assert row["upwardor"] is False
+
+    def test_a_wrong_received_mark_corrects_to_partial_on_the_next_sync(self, db):
+        purchase = _po("PO-001131", status="Open", description="Built from SO-001431")
+        purchase["purchaseOrderLines"][0]["receivedQuantity"] = 1
+        apply_snapshot(db, [_so("SO-001431")], [purchase], [], {}, [], now=NOW)
+        link = db.query(OrderBoardPoLink).one()
+        link.received_status = "Received"
+        db.commit()
+        apply_snapshot(
+            db,
+            [_so("SO-001431")],
+            [purchase],
+            [{"orderNumber": "PO-001131", "postingDate": "2026-12-12"}],
+            {},
+            [],
+            now=NOW,
+        )
+        link = db.query(OrderBoardPoLink).one()
+        assert link.received_status == "Partial"
+        assert assemble(db, now=NOW)["rows"][0]["colour"] != "green"
+
+    def test_fully_received_lines_are_green(self, db):
+        purchase = _po("PO-001136", status="Open", description="Built from SO-001421")
+        purchase["purchaseOrderLines"][0]["receivedQuantity"] = 2
+        apply_snapshot(
+            db,
+            [_so("SO-001421")],
+            [purchase],
+            [{"orderNumber": "PO-001136", "postingDate": "2026-12-12"}],
+            {},
+            [],
+            now=NOW,
+        )
+        link = db.query(OrderBoardPoLink).one()
+        assert link.received_status == "Received"
+        assert assemble(db, now=NOW)["rows"][0]["colour"] == "green"
+
+    def test_multi_po_email_acks_survive_the_sync(self, db):
+        apply_snapshot(
+            db,
+            [_so("SO-001438"), _so("SO-001431")],
+            [
+                _po("PO-001138", status="Open", description="Built from SO-001438"),
+                _po("PO-001131", status="Open", description="Built from SO-001431"),
+            ],
+            [],
+            {},
+            [{
+                "folder": "inbox",
+                "subject": "Acknowledgements",
+                "bodyPreview": "PO-001138 Ack: S-ORD117227\nPO-001131 Ack: S-ORD117209",
+                "receivedDateTime": "2026-12-10T12:00:00Z",
+                "from_address": "mpadda@upwardor.com",
+            }],
+            now=NOW,
+        )
+        by_po = {row.po_number: row.vendor_ack for row in db.query(OrderBoardPoLink).all()}
+        assert by_po["PO-001138"] in {"S-ORD 117227", "S-ORD117227"}
+        assert by_po["PO-001131"] in {"S-ORD 117209", "S-ORD117209"}
+        shown = {row["purchase_order"]: row["vendor_ack"] for row in assemble(db, now=NOW)["rows"]}
+        assert shown["PO-001138"] == "S-ORD117227"
+        assert shown["PO-001131"] == "S-ORD117209"
