@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -71,7 +71,7 @@ class TestProductMap:
 
 
 class TestPurchasingKpis:
-    def test_so_to_po_uses_email_time_then_order_date_and_flags_over_five_days(self):
+    def test_so_to_po_uses_email_time_and_does_not_treat_bc_open_as_sent(self):
         data = _bundle(
             sales_orders=[
                 {"number": "SO-000101", "order_date": "2026-10-01", "customer_name": "Abe", "amount": 1, "lines": []},
@@ -110,16 +110,16 @@ class TestPurchasingKpis:
         assert by_po["PO-000201"]["days"] == 7
         assert by_po["PO-000201"]["sent_source"] == "portal_email"
         assert by_po["PO-000201"]["highlight"] is True
-        assert by_po["PO-000202"]["days"] == 2
-        assert by_po["PO-000202"]["sent_source"] == "bc_order_date"
+        assert by_po["PO-000202"]["sent"] is False
+        assert by_po["PO-000202"]["sent_source"] is None
         assert by_po["PO-000202"]["highlight"] is False
         assert by_po["PO-000203"]["sent"] is False
         assert by_po["PO-000203"]["highlight"] is False
         assert by_po["PO-000204"]["sent"] is False
         assert by_po["PO-000204"]["highlight"] is True
         assert "PO-000105" not in by_po
-        assert card["average_days"] == 4.5
-        assert card["status"] == "warn"
+        assert card["average_days"] == 7
+        assert card["status"] == "bad"
         assert card["late_count"] == 2
 
     def test_ack_average_uses_portal_receipt_not_promised_date(self):
@@ -140,6 +140,11 @@ class TestPurchasingKpis:
                     "vendor_number": "UPW", "vendor_name": "Upwardor", "amount": 10,
                     "lines": [{"line_type": "Item", "quantity": 1, "received_quantity": 0}],
                 },
+            ],
+            po_sends=[
+                {"po_number": "PO-000301", "emailed_at": "2026-10-01T12:00:00", "vendor_number": "UPW", "vendor_name": "Upwardor"},
+                {"po_number": "PO-000302", "emailed_at": "2026-10-01T12:00:00", "vendor_number": "ACM", "vendor_name": "Acme"},
+                {"po_number": "PO-000303", "emailed_at": "2026-10-01T12:00:00", "vendor_number": "UPW", "vendor_name": "Upwardor"},
             ],
             acks=[
                 {"po_number": "PO-000301", "vendor_number": "UPW", "received_at": "2026-10-03", "status": "confirmed"},
@@ -437,3 +442,197 @@ class TestRoute:
         assert second["marker"] == 1
         assert fresh["marker"] == 2
         kpi_dashboard_service._cache.clear()
+
+
+def _board_link(**overrides):
+    row = {
+        "so_number": "SO-000201",
+        "po_number": "PO-000801",
+        "vendor_name": "Elton",
+        "vendor_number": "ELT",
+        "origin": "sync",
+        "ignored": False,
+        "po_status": "Open",
+        "po_order_date": "2026-10-02",
+        "po_sent": True,
+        "po_sent_on": None,
+        "email_sent_at": "2026-10-04T15:00:00",
+        "vendor_ack": "",
+        "vendor_ack_on": None,
+        "ack_override": "",
+        "ack_on_override": None,
+        "expected_on": "2026-10-20",
+        "expected_override": None,
+        "received_status": "Not received",
+        "upwardor": False,
+        "ack_hold": "",
+        "packing_slip_in": False,
+    }
+    row.update(overrides)
+    return row
+
+
+class TestOrderBoardKpis:
+    def test_board_links_stock_and_real_sent_dates(self):
+        data = _bundle(
+            sales_orders=[
+                {"number": "SO-000201", "order_date": "2026-10-01", "customer_name": "Abe", "amount": 1, "lines": []},
+                {"number": "SO-000202", "order_date": "2026-10-02", "customer_name": "Bea", "amount": 1, "lines": []},
+                {"number": "SO-000203", "order_date": "2026-10-03", "customer_name": "Cam", "amount": 1, "lines": []},
+            ],
+            purchase_orders=[
+                {
+                    "number": "PO-000801", "status": "Open", "order_date": "2026-10-02",
+                    "vendor_number": "ELT", "vendor_name": "Elton", "amount": 10,
+                    "external_document": "", "lines": [],
+                },
+                {
+                    "number": "PO-000802", "status": "Open", "order_date": "2026-10-03",
+                    "vendor_number": "GUA", "vendor_name": "Guardian", "amount": 10,
+                    "external_document": "", "lines": [],
+                },
+            ],
+            order_board_orders=[
+                {"so_number": "SO-000201", "in_bc": True, "order_date": "2026-10-01", "customer_name": "Abe"},
+                {"so_number": "SO-000202", "in_bc": True, "order_date": "2026-10-02", "customer_name": "Bea"},
+                {"so_number": "SO-000203", "in_bc": True, "order_date": "2026-10-03", "customer_name": "Cam"},
+            ],
+            order_board_po_links=[
+                _board_link(),
+                _board_link(
+                    so_number="SO-000202", po_number="PO-000802", vendor_name="Guardian",
+                    vendor_number="GUA", origin="manual", email_sent_at=None, po_sent_on=None,
+                    po_status="Open", expected_on="2026-10-10",
+                ),
+            ],
+            order_board_overrides=[
+                {"so_number": "SO-000203", "stock": "full"},
+            ],
+        )
+        body = build_kpi_dashboard(data, START, END, TODAY, _map())
+        card = body["sections"]["purchasing"]["so_to_po"]
+        by_po = {row["purchase_order"]: row for row in card["pairs"]}
+        assert by_po["PO-000801"]["days"] == 3
+        assert by_po["PO-000801"]["sent_source"] == "email_sent_at"
+        assert by_po["PO-000802"]["sent"] is False
+        assert card["sales_orders_without_po"] == 0
+        assert card["sales_orders_from_stock"] == 1
+        board = body["sections"]["purchasing"]["board"]
+        assert board["open_orders"] == 3
+        assert board["never_emailed"] == 1
+        assert board["stock_full"] == 1
+        assert board["stock_share_pct"] == 33.3
+        assert board["colours"]["green"] >= 1
+
+    def test_multi_vendor_acks_ignored_links_and_partial_receipts(self):
+        data = _bundle(
+            purchase_orders=[
+                {"number": "PO-000901", "status": "Open", "order_date": "2026-10-01",
+                 "vendor_number": "ELT", "vendor_name": "Elton", "amount": 10,
+                 "lines": [{"line_type": "Item", "quantity": 2, "received_quantity": 1}]},
+                {"number": "PO-000902", "status": "Open", "order_date": "2026-10-01",
+                 "vendor_number": "NICE", "vendor_name": "Nice", "amount": 10, "lines": []},
+                {"number": "PO-000903", "status": "Open", "order_date": "2026-10-01",
+                 "vendor_number": "JAN", "vendor_name": "Janus", "amount": 10, "lines": []},
+            ],
+            order_board_orders=[
+                {"so_number": "SO-000301", "in_bc": True, "order_date": "2026-10-01", "customer_name": "Abe"},
+            ],
+            order_board_po_links=[
+                _board_link(
+                    so_number="SO-000301", po_number="PO-000901", vendor_name="Elton", vendor_number="ELT",
+                    email_sent_at="2026-10-02T12:00:00", vendor_ack="E-100", vendor_ack_on="2026-10-05",
+                    received_status="Partial", expected_on="2026-10-10",
+                ),
+                _board_link(
+                    so_number="SO-000301", po_number="PO-000902", vendor_name="Nice", vendor_number="NICE",
+                    email_sent_at="2026-10-02T12:00:00", vendor_ack="", received_status="Not received",
+                    expected_on="2026-10-08",
+                ),
+                _board_link(
+                    so_number="SO-000301", po_number="PO-000903", vendor_name="Janus", vendor_number="JAN",
+                    email_sent_at="2026-10-02T12:00:00", ignored=True, vendor_ack="",
+                ),
+            ],
+        )
+        purchasing = build_kpi_dashboard(data, START, END, TODAY, _map())["sections"]["purchasing"]
+        vendors = {row["vendor_number"]: row for row in purchasing["acknowledgements"]["vendors"]}
+        assert vendors["ELT"]["average_days"] == 3
+        assert "NICE" not in vendors
+        unacked = {po["number"] for row in purchasing["unacknowledged"]["vendors"] for po in row["purchase_orders"]}
+        assert unacked == {"PO-000902"}
+        board = purchasing["board"]
+        assert board["overdue_acks"] == 1
+        assert board["past_expected"] == 2
+        partial = next(row for row in board["past_expected_rows"] if row["purchase_order"] == "PO-000901")
+        assert partial["received_status"] == "Partial"
+
+    def test_open_bc_status_without_email_is_not_sent_or_unacked(self):
+        data = _bundle(
+            sales_orders=[
+                {"number": "SO-000401", "order_date": "2026-10-01", "customer_name": "Abe", "amount": 1, "lines": []},
+            ],
+            purchase_orders=[
+                {"number": "PO-000911", "status": "Open", "order_date": "2026-10-02",
+                 "vendor_number": "CAR", "vendor_name": "Cardinal", "amount": 10,
+                 "external_document": "SO-000401", "lines": []},
+            ],
+            order_board_orders=[
+                {"so_number": "SO-000401", "in_bc": True, "order_date": "2026-10-01", "customer_name": "Abe"},
+            ],
+            order_board_po_links=[
+                _board_link(
+                    so_number="SO-000401", po_number="PO-000911", vendor_name="Cardinal",
+                    vendor_number="CAR", email_sent_at=None, po_sent_on=None, po_status="Open",
+                ),
+            ],
+        )
+        purchasing = build_kpi_dashboard(data, START, END, TODAY, _map())["sections"]["purchasing"]
+        pair = purchasing["so_to_po"]["pairs"][0]
+        assert pair["sent"] is False
+        assert purchasing["unacknowledged"]["count"] == 0
+        assert purchasing["board"]["never_emailed"] == 1
+        assert purchasing["board"]["overdue_acks"] == 0
+
+    def test_service_loads_order_board_tables(self):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.pool import StaticPool
+
+        from app.db.models import (
+            OrderBoardCommunication,
+            OrderBoardOrder,
+            OrderBoardOverride,
+            OrderBoardPoLink,
+        )
+
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        for table in (
+            OrderBoardOrder.__table__,
+            OrderBoardPoLink.__table__,
+            OrderBoardOverride.__table__,
+            OrderBoardCommunication.__table__,
+        ):
+            table.create(engine)
+        session = sessionmaker(bind=engine)()
+        session.add(OrderBoardOrder(so_number="SO-000501", in_bc=True, order_date=date(2026, 10, 1), customer_name="Abe"))
+        session.add(OrderBoardPoLink(
+            so_number="SO-000501", po_number="PO-000921", vendor_name="Northwest", vendor_number="NW",
+            origin="manual", email_sent_at=datetime(2026, 10, 3, 9, 0, 0), vendor_ack="NW-9",
+            vendor_ack_on=date(2026, 10, 6), received_status="Not received",
+        ))
+        session.add(OrderBoardOverride(so_number="SO-000501", stock="partial"))
+        session.add(OrderBoardCommunication(
+            po_number="PO-000921", so_number="SO-000501", direction="outbound",
+            occurred_at=datetime(2026, 10, 3, 9, 0, 0), message_id="m1", kind="other",
+        ))
+        session.commit()
+        errors = {}
+        loaded = kpi_dashboard_service._order_board(session, errors)
+        session.close()
+        assert errors == {}
+        assert loaded["order_board_orders"][0]["so_number"] == "SO-000501"
+        assert loaded["order_board_po_links"][0]["origin"] == "manual"
+        assert loaded["order_board_po_links"][0]["email_sent_at"].startswith("2026-10-03")
+        assert loaded["order_board_overrides"][0]["stock"] == "partial"
+        assert loaded["order_board_communications"][0]["direction"] == "outbound"
