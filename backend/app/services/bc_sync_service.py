@@ -830,6 +830,8 @@ class BCSyncService:
                 existing.pricing_tier = mapped_tier
             if address:
                 existing.address = address
+            if bc_cust.get("number"):
+                existing.customer_number = str(bc_cust.get("number")).strip()[:40]
             existing.last_synced = datetime.utcnow()
             apply_freight_seed(existing)
             results["customers_updated"] += 1
@@ -845,6 +847,7 @@ class BCSyncService:
                 pricing_tier=mapped_tier,
                 address=address,
                 customer_metadata=metadata,
+                customer_number=str(bc_cust.get("number") or "").strip()[:40] or None,
                 last_synced=datetime.utcnow()
             )
             apply_freight_seed(new_customer)

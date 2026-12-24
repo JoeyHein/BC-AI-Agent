@@ -361,6 +361,20 @@ export default function OrderBoard() {
         </div>
       </div>
       {error && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+      {(board.customer_delay_reviews || []).length > 0 && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          <p className="font-medium">Customer delay review — no email is sent automatically</p>
+          <ul className="mt-1 list-disc pl-5">
+            {(board.customer_delay_reviews || []).slice(0, 8).map((item) => (
+              <li key={item.sales_order}>
+                {item.sales_order}
+                {item.customer_name ? ` · ${item.customer_name}` : ''}
+                {item.delay_reason ? ` — ${item.delay_reason}` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <Legend legend={board.legend} counts={board.colour_counts} />
       <div className="flex flex-wrap gap-3">
         <label className="text-sm text-gray-600">
@@ -793,7 +807,12 @@ function BoardTable({ rows, tv, editable, saving, onSave }) {
         )}
         {rows.map((row) => (
           <tr key={row.id} className={`border-l-4 border-t border-gray-200 ${ROW_CLASS[row.colour] || ''}`}>
-            <td className={`${nowrap} font-semibold`}>{row.sales_order}</td>
+            <td className={`${nowrap} font-semibold`}>
+              <div>{row.sales_order}</div>
+              {row.delay_flagged && (
+                <div className="text-xs font-medium text-amber-800">Delay review</div>
+              )}
+            </td>
             <td className={nowrap}>{formatDate(row.order_date)}</td>
             <td className={cell}>
               <div>{row.customer_name || '—'}</div>

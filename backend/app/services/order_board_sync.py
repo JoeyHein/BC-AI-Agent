@@ -199,6 +199,8 @@ def scan_ack_evidence(messages: list) -> dict:
             slot["vendor_ack_on"] = parse_date(sent_at)
             slot["ack_source"] = "email"
             slot["po_sent"] = True
+            if message.get("id") and not slot.get("ack_message_id"):
+                slot["ack_message_id"] = str(message.get("id"))[:220]
             if shipped:
                 slot["packing_slip_in"] = True
                 slot["packing_slip"] = "Packing slip in"
@@ -647,6 +649,7 @@ def _link_facts(po: dict, mail: dict, ack_mail: Optional[dict] = None) -> dict:
     if extra.get("vendor_ack") and not facts["vendor_ack"]:
         facts["vendor_ack"] = extra["vendor_ack"]
         facts["vendor_ack_on"] = extra.get("vendor_ack_on")
+        facts["ack_message_id"] = extra.get("ack_message_id")
         facts["po_sent"] = True
     elif extra.get("vendor_ack_on") and not facts.get("vendor_ack_on"):
         facts["vendor_ack_on"] = extra["vendor_ack_on"]
@@ -704,6 +707,8 @@ def _fill_link(row: OrderBoardPoLink, facts: dict, now: datetime) -> None:
     if facts.get("vendor_ack_on") and not row.ack_on_override:
         if row.vendor_ack_on is None or facts.get("vendor_ack"):
             row.vendor_ack_on = facts["vendor_ack_on"]
+    if facts.get("ack_message_id") and not row.ack_message_id:
+        row.ack_message_id = str(facts["ack_message_id"])[:220]
     if not row.expected_override and facts.get("expected_on"):
         source = facts.get("expected_source") or "po"
         if source == "vendor" or row.expected_source != "vendor":
@@ -736,6 +741,8 @@ def _apply_ack_evidence(db: Session, ack_mail: dict, now: datetime) -> None:
             link.vendor_ack = extra["vendor_ack"]
             if extra.get("vendor_ack_on") and not link.ack_on_override:
                 link.vendor_ack_on = extra["vendor_ack_on"]
+            if extra.get("ack_message_id") and not link.ack_message_id:
+                link.ack_message_id = extra.get("ack_message_id")
             if link.ack_source != "audit":
                 link.ack_source = extra.get("ack_source") or link.ack_source or "email"
         if extra.get("packing_slip_in"):
@@ -970,6 +977,15 @@ def apply_snapshot(
     except Exception as exc:
         logger.warning("Order board communications were not stored: %s", exc)
     db.commit()
+    customer_status = {"updated": 0, "emails_sent": 0}
+    try:
+        from app.services.customer_order_status import refresh_customer_order_status
+        customer_status = refresh_customer_order_status(db, now=now, messages=messages or [])
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.warning("Customer order status refresh failed: %s", exc)
+        customer_status = {"updated": 0, "error": str(exc)[:300], "emails_sent": 0}
     return {
         "sales_orders": len(seen_sos),
         "links": len(wanted),
@@ -977,6 +993,7 @@ def apply_snapshot(
         "mail_purchase_orders": len(mail),
         "communications": communications,
         "ack_backfill": backfill,
+        "customer_status": customer_status,
     }
 
 
@@ -1158,6 +1175,12 @@ def run_sync(db: Session, bc, mail_client=None, *, now: Optional[datetime] = Non
         work, wd_error = _read_work_descriptions(bc)
         cards, card_error = _read_purchase_order_cards(bc)
         mail_meta, messages = collect_mail(mail_client, now)
+        prod_so_map = {}
+        try:
+            from app.services.bc_production_service import bc_production_service
+            prod_so_map = bc_production_service.get_prod_so_map() or {}
+        except Exception as exc:
+            logger.warning("Production map skipped: %s", exc)
         summary = apply_snapshot(
             db,
             sales,
@@ -1168,6 +1191,14 @@ def run_sync(db: Session, bc, mail_client=None, *, now: Optional[datetime] = Non
             now=now,
             purchase_order_cards=cards,
         )
+        try:
+            from app.services.customer_order_status import refresh_customer_order_status
+            summary["customer_status"] = refresh_customer_order_status(
+                db, now=now, prod_so_map=prod_so_map, messages=messages,
+            )
+            db.commit()
+        except Exception as exc:
+            logger.warning("Customer order status refresh after sync failed: %s", exc)
         summary["mail"] = mail_meta
         summary["work_description"] = "failed" if wd_error else len(work)
         if wd_error:

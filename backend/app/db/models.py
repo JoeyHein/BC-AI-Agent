@@ -671,6 +671,9 @@ class BCCustomer(Base):
     freight_override = Column(String(20), nullable=True)
     freight_percent = Column(Float, nullable=True)
     customer_metadata = Column(JSON)  # Additional BC customer data
+    # Human BC customer number (C00123). Portal users store the GUID in
+    # users.bc_customer_id; order_board_orders.customer_number is this value.
+    customer_number = Column(String(40), nullable=True, index=True)
 
     # Sync tracking
     last_synced = Column(DateTime)
@@ -3340,6 +3343,10 @@ class OrderBoardPoLink(Base):
     ack_source = Column(String(32), nullable=True)
     shipped_on = Column(Date, nullable=True)
     comms_search_at = Column(DateTime, nullable=True)
+    # Vendor reported the order complete and waiting to ship to our warehouse.
+    vendor_ready_on = Column(Date, nullable=True)
+    # Mailbox id of the acknowledgement that set vendor_ack, when we have it.
+    ack_message_id = Column(String(220), nullable=True)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
     def __repr__(self):
@@ -3665,3 +3672,49 @@ class GuardianKioskToken(Base):
             f"<GuardianKioskToken(id={self.id}, name='{self.name}', "
             f"prefix='{self.key_prefix}', status='{self.status}')>"
         )
+
+
+class CustomerOrderStatus(Base):
+    """Customer-facing stage for one sales order.
+
+    Written by the hourly order-board sync. The customer portal reads this
+    row instead of calling Business Central for tracking. ``detail`` is
+    already redacted: no vendor names and no purchase-order numbers.
+    ``delay_flagged`` is for staff review. Nothing here sends mail.
+    """
+
+    __tablename__ = "customer_order_status"
+
+    so_number = Column(String(40), primary_key=True)
+    bc_customer_id = Column(String(100), nullable=True, index=True)
+    customer_number = Column(String(40), nullable=True, index=True)
+    flow = Column(String(20), nullable=False, default="supplier")
+    stage = Column(String(60), nullable=False, default="pending")
+    stage_at = Column(DateTime, nullable=True)
+    eta = Column(Date, nullable=True)
+    detail = Column(JSON, nullable=True)
+    delay_flagged = Column(Boolean, nullable=False, default=False)
+    delay_reason = Column(String(240), nullable=True)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<CustomerOrderStatus({self.so_number} {self.flow} {self.stage})>"
+
+
+class CustomerOrderEvent(Base):
+    """Append-only customer timeline. Each stage is stored once per sales order."""
+
+    __tablename__ = "customer_order_events"
+    __table_args__ = (
+        UniqueConstraint("so_number", "stage", name="uq_customer_order_event_stage"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    so_number = Column(String(40), nullable=False, index=True)
+    stage = Column(String(60), nullable=False)
+    occurred_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    source = Column(String(40), nullable=True)
+    evidence = Column(JSON, nullable=True)
+
+    def __repr__(self):
+        return f"<CustomerOrderEvent({self.so_number} {self.stage})>"

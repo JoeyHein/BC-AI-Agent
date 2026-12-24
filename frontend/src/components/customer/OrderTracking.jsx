@@ -1,4 +1,5 @@
-import { Link, useParams, useNavigate } from 'react-router-dom'
+import { useState } from 'react'
+import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ordersApi } from '../../api/customerClient'
 import { useCustomerAuth } from '../../contexts/CustomerAuthContext'
@@ -8,6 +9,7 @@ function OrderTracking() {
   const { id } = useParams()
   const navigate = useNavigate()
   const { isBCLinked } = useCustomerAuth()
+  const [openGroups, setOpenGroups] = useState(false)
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['orderTracking', id],
@@ -15,7 +17,9 @@ function OrderTracking() {
       const response = await ordersApi.getTracking(id)
       return response.data
     },
-    enabled: isBCLinked
+    enabled: isBCLinked,
+    refetchInterval: 5 * 60 * 1000,
+    refetchOnWindowFocus: true,
   })
 
   if (!isBCLinked) {
@@ -51,19 +55,20 @@ function OrderTracking() {
     )
   }
 
-  const { order_number, current_status, timeline, shipments } = data
+  const { order_number, current_status, timeline, shipments, eta, stage_label, detail, groups } = data
+  const steps = timeline || []
 
-  // Find current step index and calculate progress percentage
-  const completedSteps = timeline.filter(t => t.status === 'completed').length
-  const currentStepIndex = timeline.findIndex(t => t.status === 'current')
-  const progressPercent = currentStepIndex >= 0
-    ? ((currentStepIndex + 0.5) / timeline.length) * 100
-    : (completedSteps / timeline.length) * 100
+  const completedSteps = steps.filter(t => t.status === 'completed').length
+  const currentStepIndex = steps.findIndex(t => t.status === 'current')
+  const progressPercent = steps.length === 0
+    ? 0
+    : currentStepIndex >= 0
+      ? ((currentStepIndex + 0.5) / steps.length) * 100
+      : (completedSteps / steps.length) * 100
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <button
             onClick={() => navigate(`/orders/${id}`)}
@@ -75,15 +80,25 @@ function OrderTracking() {
           <h1 className="mt-2 text-2xl font-bold text-gray-900">
             Track Order {order_number || `${id.substring(0, 8)}...`}
           </h1>
+          {detail?.summary && (
+            <p className="mt-1 text-sm text-gray-600">{detail.summary}</p>
+          )}
         </div>
-        <StatusBadge status={current_status} />
+        <StatusBadge status={stage_label || current_status} />
       </div>
 
-      {/* Visual tracking progress */}
-      <div className="bg-white shadow rounded-lg p-6">
+      {eta && (
+        <div className="bg-white shadow rounded-lg p-4 sm:p-6">
+          <p className="text-sm font-medium text-gray-500">Estimated next update</p>
+          <p className="mt-1 text-lg font-semibold text-gray-900">
+            {formatDate(eta, 'en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
+          </p>
+        </div>
+      )}
+
+      <div className="bg-white shadow rounded-lg p-4 sm:p-6">
         <h2 className="text-lg font-medium text-gray-900 mb-6">Order Progress</h2>
 
-        {/* Progress bar */}
         <div className="relative">
           <div className="overflow-hidden h-3 text-xs flex rounded-full bg-gray-200">
             <div
@@ -92,12 +107,11 @@ function OrderTracking() {
             />
           </div>
 
-          {/* Steps */}
-          <div className="flex justify-between mt-4">
-            {timeline.map((step, index) => (
-              <div
+          <ol className="mt-4 hidden gap-2 md:flex md:justify-between">
+            {steps.map((step, index) => (
+              <li
                 key={step.event_type}
-                className={`flex flex-col items-center ${index === 0 ? 'items-start' : index === timeline.length - 1 ? 'items-end' : ''}`}
+                className={`flex min-w-0 flex-1 flex-col ${index === 0 ? 'items-start' : index === steps.length - 1 ? 'items-end' : 'items-center'}`}
               >
                 <div className="relative">
                   <div className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-medium ${
@@ -129,21 +143,20 @@ function OrderTracking() {
                     {formatDate(step.timestamp)}
                   </p>
                 )}
-              </div>
+              </li>
             ))}
-          </div>
+          </ol>
         </div>
       </div>
 
-      {/* Timeline detail */}
-      <div className="bg-white shadow rounded-lg p-6">
+      <div className="bg-white shadow rounded-lg p-4 sm:p-6">
         <h2 className="text-lg font-medium text-gray-900 mb-4">Timeline</h2>
         <div className="flow-root">
           <ul className="-mb-8">
-            {timeline.map((event, eventIdx) => (
+            {steps.map((event, eventIdx) => (
               <li key={event.event_type}>
                 <div className="relative pb-8">
-                  {eventIdx !== timeline.length - 1 && (
+                  {eventIdx !== steps.length - 1 && (
                     <span
                       className={`absolute top-4 left-4 -ml-px h-full w-0.5 ${
                         event.status === 'completed' ? 'bg-green-500' : 'bg-gray-200'
@@ -168,25 +181,25 @@ function OrderTracking() {
                           <div className="h-2 w-2 rounded-full bg-gray-400" />
                         )}
                       </span>
-                      {event.status === 'current' && (
-                        <span className="absolute top-0 left-0 h-8 w-8 rounded-full animate-ping bg-odc-400 opacity-20" />
-                      )}
                     </div>
-                    <div className="min-w-0 flex-1 pt-1.5 flex justify-between space-x-4">
+                    <div className="min-w-0 flex-1 pt-1.5 flex flex-col gap-1 sm:flex-row sm:justify-between sm:space-x-4">
                       <div>
                         <p className={`text-sm ${
                           event.status === 'pending' ? 'text-gray-400' : 'text-gray-900'
                         }`}>
                           {event.description}
                         </p>
+                        {event.detail && event.status !== 'pending' && (
+                          <p className="mt-1 text-xs text-gray-500">{event.detail}</p>
+                        )}
                         {event.status === 'current' && (
                           <p className="mt-1 text-xs text-odc-600">
-                            In progress...
+                            In progress
                           </p>
                         )}
                       </div>
                       {event.timestamp && (
-                        <div className="text-right text-sm whitespace-nowrap text-gray-500">
+                        <div className="text-sm whitespace-nowrap text-gray-500">
                           <time dateTime={event.timestamp}>
                             {formatDate(event.timestamp, 'en-US', {
                               month: 'short',
@@ -204,14 +217,39 @@ function OrderTracking() {
         </div>
       </div>
 
-      {/* Shipments */}
+      {groups && groups.length > 1 && (
+        <div className="bg-white shadow rounded-lg p-4 sm:p-6">
+          <button
+            type="button"
+            onClick={() => setOpenGroups((value) => !value)}
+            className="flex w-full items-center justify-between text-left"
+          >
+            <h2 className="text-lg font-medium text-gray-900">Item groups</h2>
+            <span className="text-sm text-odc-600">{openGroups ? 'Hide' : 'Show'}</span>
+          </button>
+          {openGroups && (
+            <ul className="mt-4 divide-y divide-gray-100">
+              {groups.map((group) => (
+                <li key={group.label} className="py-3">
+                  <p className="text-sm font-medium text-gray-900">{group.label}</p>
+                  <p className="text-sm text-gray-600">{group.stage_label}</p>
+                  {group.stage_at && (
+                    <p className="text-xs text-gray-500">{formatDate(group.stage_at)}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {shipments && shipments.length > 0 && (
-        <div className="bg-white shadow rounded-lg p-6">
+        <div className="bg-white shadow rounded-lg p-4 sm:p-6">
           <h2 className="text-lg font-medium text-gray-900 mb-4">Shipments</h2>
           <div className="space-y-4">
             {shipments.map((shipment) => (
               <div key={shipment.id} className="border border-gray-200 rounded-lg p-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="font-medium text-gray-900">
                       {shipment.number ? `Shipment ${shipment.number}` : 'Shipment'}
@@ -238,29 +276,9 @@ function OrderTracking() {
 }
 
 function StatusBadge({ status }) {
-  const colors = {
-    draft: 'bg-gray-100 text-gray-800',
-    open: 'bg-blue-100 text-blue-800',
-    released: 'bg-green-100 text-green-800',
-    pending_approval: 'bg-yellow-100 text-yellow-800',
-    pending_prepayment: 'bg-yellow-100 text-yellow-800',
-    completed: 'bg-green-100 text-green-800',
-    cancelled: 'bg-red-100 text-red-800',
-  }
-
-  const labels = {
-    draft: 'Draft',
-    open: 'Open',
-    released: 'Released',
-    pending_approval: 'Pending Approval',
-    pending_prepayment: 'Pending Prepayment',
-    completed: 'Completed',
-    cancelled: 'Cancelled',
-  }
-
   return (
-    <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
-      {labels[status] || status}
+    <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-odc-50 text-odc-800">
+      {status || 'Pending'}
     </span>
   )
 }

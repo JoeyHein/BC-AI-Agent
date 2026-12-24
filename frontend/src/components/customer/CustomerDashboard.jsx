@@ -41,7 +41,10 @@ function CustomerDashboard() {
   // No more draft/submitted split — every saved quote is "open" until it
   // becomes an order. activeQuotes is just the full list, ordered newest first.
   const activeQuotes = savedQuotes || []
-  const activeOrders = orders?.filter(o => !['completed', 'cancelled'].includes(o.status)) || []
+  const isComplete = (order) =>
+    order.stage === 'shipped_to_customer' || ['completed', 'cancelled'].includes(order.status)
+  const activeOrders = orders?.filter(o => !isComplete(o)) || []
+  const totalOrders = orders?.length || 0
 
   return (
     <div className="space-y-6">
@@ -139,16 +142,16 @@ function CustomerDashboard() {
       </div>
 
       {/* Stats cards */}
-      {isBCLinked && history && (
+      {isBCLinked && (
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-3">
           <div className="bg-white rounded-lg shadow p-6">
             <p className="text-sm font-medium text-gray-500">Total Orders</p>
-            <p className="mt-2 text-3xl font-bold text-gray-900">{history.total_orders}</p>
+            <p className="mt-2 text-3xl font-bold text-gray-900">{totalOrders}</p>
           </div>
           <div className="bg-white rounded-lg shadow p-6">
             <p className="text-sm font-medium text-gray-500">Total Spent</p>
             <p className="mt-2 text-3xl font-bold text-gray-900">
-              ${history.total_spent?.toLocaleString('en-US', { minimumFractionDigits: 2 }) || '0.00'}
+              ${history?.total_spent?.toLocaleString('en-US', { minimumFractionDigits: 2 }) || '0.00'}
             </p>
           </div>
           <div className="bg-white rounded-lg shadow p-6">
@@ -235,16 +238,17 @@ function CustomerDashboard() {
                   to={`orders/${order.id}`}
                   className="block px-6 py-4 hover:bg-gray-50"
                 >
-                  <div className="flex items-center justify-between">
-                    <div>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
                       <p className="text-sm font-medium text-gray-900">
-                        {order.bc_order_number || `Order #${order.id}`}
+                        {order.number || `Order #${String(order.id).substring(0, 8)}`}
                       </p>
                       <p className="text-sm text-gray-500">
-                        {formatDate(order.created_at)}
+                        {formatDate(order.order_date)}
+                        {order.eta ? ` · Est. ${formatDate(order.eta)}` : ''}
                       </p>
                     </div>
-                    <StatusBadge status={order.status} />
+                    <StatusBadge status={order.stage_label || order.status} />
                   </div>
                 </Link>
               ))
@@ -260,31 +264,9 @@ function CustomerDashboard() {
 }
 
 function StatusBadge({ status }) {
-  const colors = {
-    pending: 'bg-gray-100 text-gray-800',
-    confirmed: 'bg-blue-100 text-blue-800',
-    in_production: 'bg-yellow-100 text-yellow-800',
-    ready_to_ship: 'bg-purple-100 text-purple-800',
-    shipped: 'bg-cyan-100 text-cyan-800',
-    invoiced: 'bg-green-100 text-green-800',
-    completed: 'bg-green-100 text-green-800',
-    cancelled: 'bg-red-100 text-red-800'
-  }
-
-  const labels = {
-    pending: 'Pending',
-    confirmed: 'Confirmed',
-    in_production: 'In Production',
-    ready_to_ship: 'Ready to Ship',
-    shipped: 'Shipped',
-    invoiced: 'Invoiced',
-    completed: 'Completed',
-    cancelled: 'Cancelled'
-  }
-
   return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
-      {labels[status] || status}
+    <span className="inline-flex flex-shrink-0 items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-odc-50 text-odc-800">
+      {status || 'Pending'}
     </span>
   )
 }
