@@ -26,7 +26,7 @@ python scripts/kpi_validation_report.py --month 2026-09 --snapshot
 
 The database table is `kpi_snapshots`. The migration runs when the backend container starts (`alembic upgrade head` in the image command). Do not run it again from the deploy script.
 
-Every figure was calculated from Business Central when the snapshot was built. Two dates that Business Central does not store are filled in from the portal when the portal already has them: the time a purchase order email was sent, and the time an Upwardor acknowledgement email arrived.
+Sales, margin, inventory, and receipts are calculated from Business Central when the snapshot is built. Purchasing figures also read the order board: sales-order to purchase-order links (including Work Description and manual links), Sent Items timestamps, board sent dates, stock marks, and acknowledgements for every vendor. The older purchase-order email log and Upwardor inbox are used only when the board has no row for that purchase order. Business Central Open or Draft status does not prove a purchase order was sent.
 
 Nothing on this page creates, edits, posts, ships, or emails a Business Central document. The nightly job and Recalculate now only read Business Central.
 
@@ -46,13 +46,21 @@ Green means on track, amber means have a look, red means it needs attention. A r
 
 ### Purchasing and vendors
 
-1. **SO to PO sent.** Average days from the sales order date to the day the purchase order was sent to the vendor, plus every pair. The sent date is the portal's email-sent time when that was recorded. Otherwise it is the purchase order date in Business Central, and only after the order is open. A draft has not been sent.
+1. **SO to PO sent.** Average days from the sales order date to the day the purchase order was sent to the vendor, plus every pair. Pairs come from the order board, including Work Description matches and manual links. The sent date is the Sent Items timestamp, the board sent date, or the portal email time. Business Central Open or Draft status does not prove a purchase order was sent. Sales orders marked all from stock are left out of the no-PO count.
 
-2. **PO sent to vendor acknowledgement.** Average days by vendor from the sent date to the acknowledgement. Acknowledgement dates come from the portal's Upwardor inbox. A promised receipt date in Business Central is a delivery promise, not an acknowledgement, so it is not used.
+2. **PO sent to vendor acknowledgement.** Average days by vendor from the sent date to the acknowledgement. Acknowledgement numbers and dates come from the order board for every vendor. A promised receipt date in Business Central is a delivery promise, not an acknowledgement, so it is not used.
 
-3. **Unacknowledged POs.** Purchase orders that have been sent, are not fully received, and have no Upwardor acknowledgement on file, with age in days. This is the open list as of today, so an old one stays visible even if it falls outside the date range.
+3. **Unacknowledged POs.** Purchase orders with a real sent date, not fully received, and no acknowledgement on the order board, with age in days. Ignored links, on-hold rows, and rows marked no acknowledgement needed are left out. A partial receipt stays on the list until the acknowledgement is recorded. This is the open list as of today, so an old one stays visible even if it falls outside the date range.
 
 4. **Vendor on-time rate.** Share of purchase orders whose first receipt in the date range was on or before the required receipt date, by vendor.
+
+The purchasing section also shows order-board cards as of the snapshot:
+
+- **Open orders.** Open sales orders on the board, counted by board colour.
+- **Overdue acks.** Sent purchase orders with no acknowledgement after 3 days.
+- **Past expected.** Board purchase orders past the expected, requested, or staff override date that are not fully received.
+- **From stock.** Share of open board sales orders marked all from stock.
+- **Never emailed.** Board purchase orders with no Sent Items timestamp and no outbound board email.
 
 ### Sales
 
@@ -88,9 +96,10 @@ These limits are also listed on the dashboard under Data notes.
 
 | KPI | What is missing |
 | --- | --- |
-| SO to PO sent | Fully shipped sales orders and fully received purchase orders leave Business Central's open lists. Older pairs are missing unless the portal still links them. Many purchase orders have no email-sent time, so the purchase order date is used instead. |
-| PO to acknowledgement | Business Central has no vendor acknowledgement date. Only Upwardor acknowledgements stored by the portal are included. Other vendors have no acknowledgement time. |
-| Unacknowledged POs | A vendor who confirms outside the Upwardor inbox still shows as unacknowledged. |
+| SO to PO sent | Fully shipped sales orders leave Business Central's open lists. Older pairs stay visible while the order board still has the link. A purchase order with no Sent Items timestamp, board sent date, or portal email time is treated as not sent, even if Business Central shows it Open. |
+| PO to acknowledgement | Business Central has no vendor acknowledgement date. The order board is the source for every vendor. A vendor who confirms only by phone, with nothing written on the board, still has no acknowledgement time. |
+| Unacknowledged POs | A vendor who confirms outside the board still shows as unacknowledged until the acknowledgement is recorded on the board. |
+| Order board cards | These cards need a successful order-board sync. If the board tables cannot be read, the cards are blank. |
 | Vendor on-time | The required date stays on the purchase order only while that order is still open. Older, fully posted orders are left out. |
 | Product mix | Lines that do not match the series list are Other. The list can miss a new series until the file is updated. |
 | Operator sales | Only lines that name the brand are counted. |

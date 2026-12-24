@@ -1,9 +1,10 @@
 """Read-only KPI dashboard.
 
-Every Business Central call in this module is a GET. Portal rows are read
-for two dates Business Central does not store: the purchase-order email
-time (``POAgentLog.emailed_at``) and Upwardor acknowledgement time
-(``vendor_order_acks.received_at``). Results are cached per date range.
+Every Business Central call in this module is a GET. Portal rows fill
+dates Business Central does not store: purchase-order email time,
+vendor acknowledgements, and the order-board tables that already hold
+sales-order to purchase-order links, Sent Items timestamps, and
+acknowledgements for every vendor. Results are cached per date range.
 """
 from __future__ import annotations
 
@@ -105,6 +106,7 @@ class KpiDashboardService:
         sends, acks = self._portal(db, errors)
         bundle["po_sends"] = sends
         bundle["acks"] = acks
+        bundle.update(self._order_board(db, errors))
         return bundle
 
     def _try(self, name: str, fn, errors: dict, default):
@@ -314,6 +316,95 @@ class KpiDashboardService:
             logger.warning("KPI portal records unavailable: %s", exc.__class__.__name__)
             errors["portal"] = "The portal's purchase-order email log or acknowledgement log could not be read."
             return [], []
+
+    def _order_board(self, db: Optional[Session], errors: dict) -> dict:
+        empty = {
+            "order_board_orders": [],
+            "order_board_po_links": [],
+            "order_board_overrides": [],
+            "order_board_communications": [],
+        }
+        if db is None:
+            return empty
+        try:
+            from app.db.models import (
+                OrderBoardCommunication,
+                OrderBoardOrder,
+                OrderBoardOverride,
+                OrderBoardPoLink,
+            )
+
+            orders = []
+            for row in db.query(OrderBoardOrder).all():
+                orders.append({
+                    "so_number": row.so_number,
+                    "in_bc": bool(row.in_bc),
+                    "order_date": _date_text(row.order_date),
+                    "customer_name": row.customer_name or "",
+                    "customer_number": row.customer_number or "",
+                    "amount": _num(row.amount) if row.amount is not None else None,
+                    "requested_date": _date_text(row.requested_date),
+                    "promised_date": _date_text(row.promised_date),
+                    "shipped_status": row.shipped_status or "",
+                    "work_description": row.work_description or "",
+                    "ack_override": row.ack_override or "",
+                    "ack_on_override": _date_text(row.ack_on_override),
+                    "expected_override": _date_text(row.expected_override),
+                })
+            links = []
+            for row in db.query(OrderBoardPoLink).all():
+                links.append({
+                    "so_number": row.so_number,
+                    "po_number": row.po_number,
+                    "vendor_name": row.vendor_name or "",
+                    "vendor_number": row.vendor_number or "",
+                    "origin": row.origin or "sync",
+                    "ignored": bool(row.ignored),
+                    "po_status": row.po_status or "",
+                    "po_order_date": _date_text(row.po_order_date),
+                    "po_sent": bool(row.po_sent),
+                    "po_sent_on": _date_text(row.po_sent_on),
+                    "sent_on_locked": bool(row.sent_on_locked),
+                    "email_sent_at": row.email_sent_at.isoformat() if row.email_sent_at else None,
+                    "vendor_ack": row.vendor_ack or "",
+                    "vendor_ack_on": _date_text(row.vendor_ack_on),
+                    "ack_override": row.ack_override or "",
+                    "ack_on_override": _date_text(row.ack_on_override),
+                    "expected_on": _date_text(row.expected_on),
+                    "expected_override": _date_text(row.expected_override),
+                    "received_status": row.received_status or "Not received",
+                    "upwardor": bool(row.upwardor),
+                    "ack_hold": row.ack_hold or "",
+                    "packing_slip_in": bool(row.packing_slip_in),
+                    "ack_source": row.ack_source or "",
+                })
+            overrides = []
+            for row in db.query(OrderBoardOverride).all():
+                overrides.append({
+                    "so_number": row.so_number,
+                    "stock": (row.stock or "none").strip().lower() or "none",
+                    "note": row.note or "",
+                })
+            communications = []
+            for row in db.query(OrderBoardCommunication).all():
+                communications.append({
+                    "po_number": row.po_number,
+                    "so_number": row.so_number or "",
+                    "direction": row.direction or "",
+                    "occurred_at": row.occurred_at.isoformat() if row.occurred_at else None,
+                    "kind": row.kind or "other",
+                    "vendor_key": row.vendor_key or "",
+                })
+            return {
+                "order_board_orders": orders,
+                "order_board_po_links": links,
+                "order_board_overrides": overrides,
+                "order_board_communications": communications,
+            }
+        except Exception as exc:
+            logger.warning("KPI order board unavailable: %s", exc.__class__.__name__)
+            errors["order_board"] = "The order board tables could not be read."
+            return empty
 
 
 def _fetch_start(start: date, end: date, today: date, slow_days: int) -> date:

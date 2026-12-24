@@ -1,4 +1,4 @@
-"""Turn already-fetched Business Central and portal rows into KPI numbers.
+"""Turn already-fetched Business Central, portal, and order-board rows into KPI numbers.
 
 This module does not call Business Central. The dashboard service fetches
 and normalizes; tests call ``build_kpi_dashboard`` with plain dicts.
@@ -20,10 +20,15 @@ from app.services.kpi_product_map import (
 
 _SO_RE = re.compile(r"\bSO-\d+\b", re.IGNORECASE)
 _QUOTE_RE = re.compile(r"\bSQ-\d+\b", re.IGNORECASE)
-_SENT_STATUSES = {"OPEN", "RELEASED"}
 _ACK_STATUSES = {"confirmed", "revised"}
+_NOT_AN_ACK = {"", "pending", "—", "-", "none", "n/a", "na", "tbd", "no ack"}
+_ACK_HOLD = {"on_hold", "no_ack"}
+_ACK_COMM_KINDS = {"ack", "confirmation"}
+_RECEIVED_DONE = {"received"}
+_RECEIVED_PARTIAL = {"partial"}
 _PAIR_CAP = 500
 _LIST_CAP = 50
+_ACK_GRACE_DAYS = 3
 
 # Card colours. "partial" is reserved for coverage notes, not card status.
 _GOOD = "good"
@@ -182,17 +187,111 @@ def _unit_cost(line: dict, items: dict[str, dict]) -> Optional[float]:
     return _num(item.get("unit_cost"))
 
 
-def _sent_info(po: dict, portal: Optional[dict]) -> tuple[Optional[date], Optional[str], bool]:
-    """Return (sent date, source, sent?). Portal email time wins over the BC order date."""
+def _ack_text(value: Any) -> str:
+    text = str(value or "").strip()
+    if text.lower() in _NOT_AN_ACK:
+        return ""
+    return text
+
+
+def _received_label(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _board_in_use(bundle: dict) -> bool:
+    return bool(
+        bundle.get("order_board_orders")
+        or bundle.get("order_board_po_links")
+        or bundle.get("order_board_overrides")
+        or bundle.get("order_board_communications")
+    )
+
+
+def _stock_by_so(bundle: dict) -> dict[str, str]:
+    stock: dict[str, str] = {}
+    for row in bundle.get("order_board_overrides") or []:
+        so = (row.get("so_number") or "").upper().strip()
+        if so:
+            stock[so] = str(row.get("stock") or "none").strip().lower() or "none"
+    for row in bundle.get("order_board_orders") or []:
+        so = (row.get("so_number") or "").upper().strip()
+        if so and so not in stock and row.get("stock"):
+            stock[so] = str(row.get("stock") or "none").strip().lower() or "none"
+    return stock
+
+
+def _active_links(bundle: dict) -> list[dict]:
+    return [row for row in (bundle.get("order_board_po_links") or []) if not row.get("ignored")]
+
+
+def _links_by_po(links: list[dict]) -> dict[str, list[dict]]:
+    grouped: dict[str, list[dict]] = defaultdict(list)
+    for link in links:
+        key = _po_key(link.get("po_number"))
+        if key:
+            grouped[key].append(link)
+    return grouped
+
+
+def _outbound_sent_dates(bundle: dict) -> dict[str, date]:
+    earliest: dict[str, date] = {}
+    for row in bundle.get("order_board_communications") or []:
+        if (row.get("direction") or "").lower() != "outbound":
+            continue
+        key = _po_key(row.get("po_number"))
+        sent = parse_date(row.get("occurred_at"))
+        if not key or sent is None:
+            continue
+        current = earliest.get(key)
+        if current is None or sent < current:
+            earliest[key] = sent
+    return earliest
+
+
+def _link_ack(link: dict) -> tuple[str, Optional[date]]:
+    number = _ack_text(link.get("ack_override")) or _ack_text(link.get("vendor_ack"))
+    received = parse_date(link.get("ack_on_override") or link.get("vendor_ack_on"))
+    return number, received
+
+
+def _sent_info(
+    po: dict,
+    portal: Optional[dict],
+    link: Optional[dict] = None,
+    outbound_at: Optional[date] = None,
+) -> tuple[Optional[date], Optional[str], bool]:
+    """Return (sent date, source, sent?).
+
+    Business Central Open or Draft does not prove a purchase order was sent.
+    The sent date is the Sent Items timestamp, the board sent date, the
+    portal email time, or an outbound board email.
+    """
+    if link:
+        email_at = parse_date(link.get("email_sent_at"))
+        if email_at:
+            return email_at, "email_sent_at", True
+        sent_on = parse_date(link.get("po_sent_on"))
+        if sent_on:
+            return sent_on, "po_sent_on", True
     if portal and parse_date(portal.get("emailed_at")):
         return parse_date(portal.get("emailed_at")), "portal_email", True
-    status = (po.get("status") or "").upper()
-    if status in _SENT_STATUSES and parse_date(po.get("order_date")):
-        return parse_date(po.get("order_date")), "bc_order_date", True
+    if outbound_at:
+        return outbound_at, "board_email", True
+    if link:
+        ack_number, _ack_on = _link_ack(link)
+        received = _received_label(link.get("received_status"))
+        if ack_number or received in _RECEIVED_DONE or received in _RECEIVED_PARTIAL:
+            return None, "sent_date_unknown", True
     return None, None, False
 
 
-def _fully_received(po: dict) -> bool:
+def _fully_received(po: dict, link: Optional[dict] = None) -> bool:
+    if link is not None:
+        label = _received_label(link.get("received_status"))
+        if label in _RECEIVED_DONE:
+            return True
+        if label in _RECEIVED_PARTIAL:
+            return False
     item_lines = [
         line for line in (po.get("lines") or [])
         if (line.get("line_type") or "") == "Item" and _num(line.get("quantity")) > 0
@@ -203,6 +302,19 @@ def _fully_received(po: dict) -> bool:
         _num(line.get("received_quantity")) >= _num(line.get("quantity")) - 1e-6
         for line in item_lines
     )
+
+
+def _partially_received(po: dict, link: Optional[dict] = None) -> bool:
+    if link is not None and _received_label(link.get("received_status")) in _RECEIVED_PARTIAL:
+        return True
+    item_lines = [
+        line for line in (po.get("lines") or [])
+        if (line.get("line_type") or "") == "Item" and _num(line.get("quantity")) > 0
+    ]
+    if not item_lines:
+        return False
+    received_any = any(_num(line.get("received_quantity")) > 0 for line in item_lines)
+    return received_any and not _fully_received(po)
 
 
 def _required_receipt(po: dict) -> Optional[date]:
@@ -226,14 +338,124 @@ def _active_acks(acks: list[dict]) -> dict[str, dict]:
             continue
         current = chosen.get(key)
         if current is None or received < current["received"]:
-            chosen[key] = {"received": received, "ack": ack}
+            chosen[key] = {"received": received, "ack": ack, "acked": True}
     return chosen
+
+
+def _merge_board_acks(bundle: dict, chosen: dict[str, dict]) -> dict[str, dict]:
+    """Board acknowledgements cover every vendor, not only the Upwardor inbox."""
+    def consider(key: str, received: Optional[date], ack: dict) -> None:
+        if not key:
+            return
+        current = chosen.get(key)
+        if current is None:
+            chosen[key] = {"received": received, "ack": ack, "acked": True}
+            return
+        if received is not None and (current.get("received") is None or received < current["received"]):
+            chosen[key] = {"received": received, "ack": ack, "acked": True}
+
+    for link in bundle.get("order_board_po_links") or []:
+        if link.get("ignored"):
+            continue
+        number, received = _link_ack(link)
+        if not number:
+            continue
+        consider(_po_key(link.get("po_number")), received, {
+            "po_number": link.get("po_number"),
+            "vendor_number": link.get("vendor_number"),
+            "vendor_name": link.get("vendor_name"),
+            "received_at": received.isoformat() if received else None,
+            "status": "confirmed",
+            "ack_number": number,
+        })
+    for order in bundle.get("order_board_orders") or []:
+        number = _ack_text(order.get("ack_override"))
+        if not number:
+            continue
+        received = parse_date(order.get("ack_on_override"))
+        so = (order.get("so_number") or "").upper()
+        for link in bundle.get("order_board_po_links") or []:
+            if link.get("ignored"):
+                continue
+            if (link.get("so_number") or "").upper() != so:
+                continue
+            consider(_po_key(link.get("po_number")), received, {
+                "po_number": link.get("po_number"),
+                "vendor_number": link.get("vendor_number"),
+                "vendor_name": link.get("vendor_name"),
+                "received_at": received.isoformat() if received else None,
+                "status": "confirmed",
+                "ack_number": number,
+            })
+    for row in bundle.get("order_board_communications") or []:
+        if (row.get("direction") or "").lower() != "inbound":
+            continue
+        if (row.get("kind") or "").lower() not in _ACK_COMM_KINDS:
+            continue
+        consider(_po_key(row.get("po_number")), parse_date(row.get("occurred_at")), {
+            "po_number": row.get("po_number"),
+            "vendor_number": row.get("vendor_key"),
+            "received_at": row.get("occurred_at"),
+            "status": "confirmed",
+        })
+    return chosen
+
+
+def _order_lookup(bundle: dict) -> dict[str, dict]:
+    orders = {row["number"].upper(): row for row in bundle.get("sales_orders") or [] if row.get("number")}
+    for row in bundle.get("order_board_orders") or []:
+        so = (row.get("so_number") or "").upper()
+        if not so:
+            continue
+        current = orders.get(so) or {}
+        orders[so] = {
+            "number": current.get("number") or row.get("so_number") or so,
+            "order_date": current.get("order_date") or row.get("order_date"),
+            "customer_name": current.get("customer_name") or row.get("customer_name") or "",
+            "customer_number": current.get("customer_number") or row.get("customer_number") or "",
+            "amount": current.get("amount") if current.get("amount") is not None else row.get("amount"),
+            "lines": current.get("lines") or [],
+            "external_document": current.get("external_document") or "",
+        }
+    return orders
+
+
+def _primary_link(links_by_po: dict[str, list[dict]], key: str) -> Optional[dict]:
+    rows = links_by_po.get(key) or []
+    return rows[0] if rows else None
+
+
+def _pair_row(so_number: str, order: dict, po: dict, key: str, sent_date, sent_source, sent,
+              late_after: int, today: date, vendor_name: str, vendor_number: str) -> dict:
+    order_date = parse_date(order.get("order_date"))
+    if sent and sent_date and order_date:
+        days = (sent_date - order_date).days
+        age_days = days
+    else:
+        days = None
+        age_days = (today - order_date).days if order_date else 0
+    highlight = (days is not None and days > late_after) or (days is None and age_days > late_after)
+    return {
+        "sales_order": so_number,
+        "sales_order_date": order_date.isoformat() if order_date else None,
+        "customer": order.get("customer_name") or "",
+        "purchase_order": po.get("number") or key,
+        "vendor_name": vendor_name,
+        "vendor_number": vendor_number,
+        "po_sent_date": sent_date.isoformat() if sent_date else None,
+        "sent_source": sent_source,
+        "days": days,
+        "age_days": age_days,
+        "sent": sent,
+        "highlight": highlight,
+        "status": _BAD if highlight else (_days_status(days if days is not None else age_days, late_after)),
+    }
 
 
 def _purchasing(bundle: dict, start: date, end: date, today: date, product_map: ProductMap,
                 errors: dict) -> tuple[dict, list[dict]]:
     late_after = product_map.so_to_po_late_days
-    orders = {row["number"].upper(): row for row in bundle.get("sales_orders") or [] if row.get("number")}
+    orders = _order_lookup(bundle)
     portal_by_po: dict[str, dict] = {}
     for row in bundle.get("po_sends") or []:
         key = _po_key(row.get("po_number"))
@@ -258,48 +480,86 @@ def _purchasing(bundle: dict, start: date, end: date, today: date, product_map: 
             "lines": [],
         })
 
-    acks = _active_acks(bundle.get("acks") or [])
+    board_links = _active_links(bundle)
+    links_by_po = _links_by_po(board_links)
+    outbound_sent = _outbound_sent_dates(bundle)
+    stock_by_so = _stock_by_so(bundle)
+    ignored_pos = {
+        _po_key(row.get("po_number"))
+        for row in bundle.get("order_board_po_links") or []
+        if row.get("ignored") and _po_key(row.get("po_number"))
+    }
+    use_board = _board_in_use(bundle)
+
+    for link in board_links:
+        key = _po_key(link.get("po_number"))
+        if not key:
+            continue
+        pos_by_key.setdefault(key, {
+            "number": link.get("po_number") or key,
+            "status": link.get("po_status") or "",
+            "order_date": link.get("po_order_date"),
+            "requested_receipt_date": link.get("expected_override") or link.get("expected_on"),
+            "vendor_number": link.get("vendor_number"),
+            "vendor_name": link.get("vendor_name"),
+            "amount": None,
+            "external_document": link.get("so_number") or "",
+            "lines": [],
+        })
+
+    acks = _merge_board_acks(bundle, _active_acks(bundle.get("acks") or []))
     pairs = []
     linked_sos: set[str] = set()
     missing_so_date = 0
+    seen_pairs: set[tuple[str, str]] = set()
 
-    for key, po in pos_by_key.items():
+    def add_pair(so_number: str, key: str, po: dict, link: Optional[dict]) -> None:
+        nonlocal missing_so_date
+        so_number = (so_number or "").upper()
+        pair_id = (so_number, key)
+        if not so_number or not key or pair_id in seen_pairs or key in ignored_pos:
+            return
+        order = orders.get(so_number)
+        order_date = parse_date((order or {}).get("order_date"))
+        if order is None or order_date is None:
+            missing_so_date += 1
+            return
+        if not _in_range(order_date, start, end):
+            return
+        seen_pairs.add(pair_id)
+        linked_sos.add(so_number)
         portal = portal_by_po.get(key)
-        so_numbers = _so_numbers(po, (portal or {}).get("so_numbers"))
-        sent_date, sent_source, sent = _sent_info(po, portal)
-        vendor_name = po.get("vendor_name") or (portal or {}).get("vendor_name") or ""
-        vendor_number = po.get("vendor_number") or (portal or {}).get("vendor_number") or ""
-        for so_number in so_numbers:
-            order = orders.get(so_number)
-            order_date = parse_date((order or {}).get("order_date"))
-            if order is None or order_date is None:
-                missing_so_date += 1
+        sent_date, sent_source, sent = _sent_info(po, portal, link, outbound_sent.get(key))
+        vendor_name = (link or {}).get("vendor_name") or po.get("vendor_name") or (portal or {}).get("vendor_name") or ""
+        vendor_number = (link or {}).get("vendor_number") or po.get("vendor_number") or (portal or {}).get("vendor_number") or ""
+        pairs.append(_pair_row(
+            so_number, order, po, key, sent_date, sent_source, sent,
+            late_after, today, vendor_name, vendor_number,
+        ))
+
+    if use_board:
+        for link in board_links:
+            key = _po_key(link.get("po_number"))
+            po = pos_by_key.get(key) or {"number": link.get("po_number") or key, "lines": []}
+            add_pair(link.get("so_number") or "", key, po, link)
+        board_sos = {
+            (row.get("so_number") or "").upper()
+            for row in bundle.get("order_board_orders") or []
+            if row.get("so_number")
+        }
+        for key, po in pos_by_key.items():
+            if key in links_by_po or key in ignored_pos:
                 continue
-            if not _in_range(order_date, start, end):
-                continue
-            linked_sos.add(so_number)
-            if sent and sent_date:
-                days = (sent_date - order_date).days
-                age_days = days
-            else:
-                days = None
-                age_days = (today - order_date).days
-            highlight = (days is not None and days > late_after) or (days is None and age_days > late_after)
-            pairs.append({
-                "sales_order": so_number,
-                "sales_order_date": order_date.isoformat(),
-                "customer": (order or {}).get("customer_name") or "",
-                "purchase_order": po.get("number") or key,
-                "vendor_name": vendor_name,
-                "vendor_number": vendor_number,
-                "po_sent_date": sent_date.isoformat() if sent_date else None,
-                "sent_source": sent_source,
-                "days": days,
-                "age_days": age_days,
-                "sent": sent,
-                "highlight": highlight,
-                "status": _BAD if highlight else (_days_status(days if days is not None else age_days, late_after)),
-            })
+            portal = portal_by_po.get(key)
+            for so_number in _so_numbers(po, (portal or {}).get("so_numbers")):
+                if so_number in board_sos:
+                    continue
+                add_pair(so_number, key, po, None)
+    else:
+        for key, po in pos_by_key.items():
+            portal = portal_by_po.get(key)
+            for so_number in _so_numbers(po, (portal or {}).get("so_numbers")):
+                add_pair(so_number, key, po, _primary_link(links_by_po, key))
 
     pairs.sort(key=lambda row: (not row["highlight"], row["sales_order"], row["purchase_order"]))
     truncated = len(pairs) > _PAIR_CAP
@@ -309,28 +569,36 @@ def _purchasing(bundle: dict, start: date, end: date, today: date, product_map: 
         row for row in orders.values()
         if _in_range(parse_date(row.get("order_date")), start, end)
     ]
-    without_po = [
-        {
+    without_po = []
+    stock_filled = 0
+    for row in orders_in_range:
+        so_number = (row.get("number") or "").upper()
+        if so_number in linked_sos:
+            continue
+        if stock_by_so.get(so_number) == "full":
+            stock_filled += 1
+            continue
+        without_po.append({
             "sales_order": row.get("number"),
             "sales_order_date": parse_date(row.get("order_date")).isoformat(),
             "customer": row.get("customer_name") or "",
-        }
-        for row in orders_in_range
-        if (row.get("number") or "").upper() not in linked_sos
-    ]
+        })
 
     ack_by_vendor: dict[str, list[int]] = defaultdict(list)
     ack_names: dict[str, str] = {}
     for key, po in pos_by_key.items():
+        if key in ignored_pos:
+            continue
         portal = portal_by_po.get(key)
-        sent_date, _source, sent = _sent_info(po, portal)
+        link = _primary_link(links_by_po, key)
+        sent_date, _source, sent = _sent_info(po, portal, link, outbound_sent.get(key))
         if not sent or sent_date is None or not _in_range(sent_date, start, end):
             continue
         ack = acks.get(key)
-        if not ack:
+        if not ack or ack.get("received") is None:
             continue
-        vendor_number = po.get("vendor_number") or (portal or {}).get("vendor_number") or "unknown"
-        vendor_name = po.get("vendor_name") or (portal or {}).get("vendor_name") or vendor_number
+        vendor_number = (link or {}).get("vendor_number") or po.get("vendor_number") or (portal or {}).get("vendor_number") or "unknown"
+        vendor_name = (link or {}).get("vendor_name") or po.get("vendor_name") or (portal or {}).get("vendor_name") or vendor_number
         ack_by_vendor[vendor_number].append((ack["received"] - sent_date).days)
         ack_names[vendor_number] = vendor_name
     ack_vendors = []
@@ -348,23 +616,32 @@ def _purchasing(bundle: dict, start: date, end: date, today: date, product_map: 
 
     unacked_vendors: dict[str, dict] = {}
     for key, po in pos_by_key.items():
-        portal = portal_by_po.get(key)
-        sent_date, _source, sent = _sent_info(po, portal)
-        if not sent or sent_date is None or key in acks or _fully_received(po):
+        if key in ignored_pos:
             continue
-        vendor_number = po.get("vendor_number") or (portal or {}).get("vendor_number") or "unknown"
-        vendor_name = po.get("vendor_name") or (portal or {}).get("vendor_name") or vendor_number
+        portal = portal_by_po.get(key)
+        link = _primary_link(links_by_po, key)
+        if link and str(link.get("ack_hold") or "").strip().lower() in _ACK_HOLD:
+            continue
+        sent_date, _source, sent = _sent_info(po, portal, link, outbound_sent.get(key))
+        if not sent or sent_date is None or key in acks or _fully_received(po, link):
+            continue
+        vendor_number = (link or {}).get("vendor_number") or po.get("vendor_number") or (portal or {}).get("vendor_number") or "unknown"
+        vendor_name = (link or {}).get("vendor_name") or po.get("vendor_name") or (portal or {}).get("vendor_name") or vendor_number
         age = (today - sent_date).days
         bucket = unacked_vendors.setdefault(vendor_number, {
             "vendor_number": vendor_number,
             "vendor_name": vendor_name,
             "purchase_orders": [],
         })
+        received_status = (link or {}).get("received_status") or (
+            "Partial" if _partially_received(po, link) else "Not received"
+        )
         bucket["purchase_orders"].append({
             "number": po.get("number") or key,
             "sent_date": sent_date.isoformat(),
             "age_days": age,
             "amount": _money(_num(po.get("amount"))) if po.get("amount") is not None else None,
+            "received_status": received_status,
             "status": _BAD if age > 7 else (_WARN if age > 3 else _GOOD),
         })
     unacked_list = []
@@ -422,34 +699,38 @@ def _purchasing(bundle: dict, start: date, end: date, today: date, product_map: 
     vendor_rates.sort(key=lambda row: ((row["rate_pct"] is None), row["rate_pct"] or 0, row["vendor_name"]))
 
     blocked = "purchase_orders" in errors or "sales_orders" in errors
-    so_state = "missing" if blocked else "partial"
-    ack_state = "missing" if "purchase_orders" in errors else "partial"
+    board_missing = "order_board" in errors or not use_board
+    so_state = "missing" if blocked else ("ok" if use_board and not board_missing else "partial")
+    ack_state = "missing" if "purchase_orders" in errors and board_missing else (
+        "ok" if use_board and "order_board" not in errors else "partial"
+    )
     on_time_state = "missing" if "purchase_receipts" in errors or "purchase_orders" in errors else "partial"
 
     coverage = [
         _coverage(
             "so_to_po", "purchasing", "SO to PO sent", so_state,
             "Days run from the sales order date to the day the purchase order was sent. "
-            "When the portal recorded the email to the vendor, that time is the sent date. "
-            "Otherwise the sent date is the purchase order date in Business Central, and only "
-            "after the order is open (a draft has not been sent). Sales orders that are fully "
-            "shipped, and purchase orders that are fully received, leave Business Central's "
-            "open lists, so older completed pairs are missing unless the portal still has the link.",
+            "Pairs come from the order board, including Work Description matches and manual links. "
+            "The sent date is the Sent Items timestamp, the board sent date, or the portal email time. "
+            "Business Central Open or Draft status does not prove a purchase order was sent. "
+            "Sales orders marked all from stock are left out of the no-PO count. "
+            "Sales orders that are fully shipped leave Business Central's open list, so older "
+            "completed pairs stay visible only while the order board still has the link.",
         ),
         _coverage(
             "po_ack", "purchasing", "PO sent to vendor acknowledgement", ack_state,
             "Business Central does not store the date a vendor acknowledged a purchase order. "
             "A promised or expected receipt date is a delivery promise, not an acknowledgement, "
-            "so it is not used here. Acknowledgement dates come from the portal's Upwardor "
-            "acknowledgement inbox. Vendors who confirm outside that inbox have no acknowledgement time.",
+            "so it is not used here. Acknowledgement numbers and dates come from the order board "
+            "for every vendor. The older Upwardor inbox is used only when the board has no acknowledgement.",
         ),
         _coverage(
             "unacknowledged", "purchasing", "Unacknowledged POs", ack_state,
-            "This list is every purchase order that has been sent and is not fully received, "
-            "and that has no Upwardor acknowledgement on file. It is the open list as of today, "
-            "not limited to the date range, so an old unconfirmed order stays visible. "
-            "A vendor who confirms by phone or by an email the inbox does not read will still show here. "
-            "Draft purchase orders are left out.",
+            "This list is every purchase order that has a real sent date, is not fully received, "
+            "and has no acknowledgement on the order board. Ignored links, on-hold rows, and "
+            "rows marked no acknowledgement needed are left out. A partial receipt stays on the "
+            "list until the acknowledgement is recorded. This is the open list as of today, "
+            "not limited to the date range. Business Central Open status is not treated as sent.",
         ),
         _coverage(
             "vendor_ontime", "purchasing", "Vendor on-time rate", on_time_state,
@@ -469,6 +750,7 @@ def _purchasing(bundle: dict, start: date, end: date, today: date, product_map: 
             "late_count": 0 if blocked else sum(1 for row in pairs if row["highlight"]),
             "status": _NEUTRAL if blocked else _days_status(average, late_after),
             "sales_orders_without_po": 0 if blocked else len(without_po),
+            "sales_orders_from_stock": 0 if blocked else stock_filled,
             "orders_without_purchase_order": [] if blocked else without_po[:_LIST_CAP],
             "pairs_missing_order_date": missing_so_date,
             "truncated": truncated,
@@ -496,7 +778,220 @@ def _purchasing(bundle: dict, start: date, end: date, today: date, product_map: 
             "vendors": [] if on_time_state == "missing" else vendor_rates,
         },
     }
+    board, board_notes = _board_metrics(bundle, today, errors, pos_by_key, links_by_po, outbound_sent, acks, stock_by_so)
+    section["board"] = board
+    coverage.extend(board_notes)
     return section, coverage
+
+
+def _expected_date(link: Optional[dict], order: Optional[dict], po: Optional[dict]) -> Optional[date]:
+    for value in (
+        (link or {}).get("expected_override"),
+        (order or {}).get("expected_override"),
+        (link or {}).get("expected_on"),
+        (po or {}).get("requested_receipt_date"),
+        (order or {}).get("requested_date"),
+        (order or {}).get("promised_date"),
+    ):
+        parsed = parse_date(value)
+        if parsed:
+            return parsed
+    if po:
+        return _required_receipt(po)
+    return None
+
+
+def _board_colour(stock: str, link: Optional[dict], sent: bool) -> str:
+    from app.services.order_board_status import classify_row
+
+    received = bool(link) and _received_label(link.get("received_status")) in _RECEIVED_DONE
+    colour, _badges = classify_row(
+        stock=stock if stock in {"none", "partial", "full"} else "none",
+        has_po=link is not None,
+        sent=sent,
+        received=received,
+        upwardor=bool(link and link.get("upwardor")),
+        packing_slip_in=bool(link and link.get("packing_slip_in")),
+    )
+    return colour
+
+
+def _board_metrics(
+    bundle: dict,
+    today: date,
+    errors: dict,
+    pos_by_key: dict[str, dict],
+    links_by_po: dict[str, list[dict]],
+    outbound_sent: dict[str, date],
+    acks: dict[str, dict],
+    stock_by_so: dict[str, str],
+) -> tuple[dict, list[dict]]:
+    missing = "order_board" in errors
+    orders = [
+        row for row in bundle.get("order_board_orders") or []
+        if row.get("in_bc", True) is not False
+    ]
+    links = _active_links(bundle)
+    links_by_so: dict[str, list[dict]] = defaultdict(list)
+    for link in links:
+        so = (link.get("so_number") or "").upper()
+        if so:
+            links_by_so[so].append(link)
+
+    colours = {"red": 0, "blue": 0, "purple": 0, "green": 0}
+    open_orders = []
+    stock_full = stock_partial = 0
+    for order in orders:
+        so = (order.get("so_number") or "").upper()
+        stock = stock_by_so.get(so) or str(order.get("stock") or "none").strip().lower() or "none"
+        if stock == "full":
+            stock_full += 1
+        elif stock == "partial":
+            stock_partial += 1
+        related = links_by_so.get(so) or [None]
+        rank = {"red": 0, "blue": 1, "purple": 2, "green": 3}
+        row_colour = None
+        for link in related:
+            po_key = _po_key((link or {}).get("po_number"))
+            po = pos_by_key.get(po_key) or {}
+            _sent_date, _source, sent = _sent_info(
+                po, None, link, outbound_sent.get(po_key) if po_key else None,
+            )
+            colour = _board_colour(stock, link, sent)
+            if row_colour is None or rank.get(colour, 0) < rank.get(row_colour, 0):
+                row_colour = colour
+        colour = row_colour or "red"
+        colours[colour] = colours.get(colour, 0) + 1
+        open_orders.append({
+            "sales_order": order.get("so_number"),
+            "customer": order.get("customer_name") or "",
+            "colour": colour,
+            "stock": stock,
+        })
+
+    overdue = []
+    past_due = []
+    never_emailed = []
+    seen_overdue: set[str] = set()
+    seen_past: set[str] = set()
+    seen_unsent: set[str] = set()
+    orders_by_so = {(row.get("so_number") or "").upper(): row for row in orders}
+
+    for link in links:
+        key = _po_key(link.get("po_number"))
+        if not key:
+            continue
+        po = pos_by_key.get(key) or {}
+        sent_date, _source, sent = _sent_info(po, None, link, outbound_sent.get(key))
+        emailed = bool(parse_date(link.get("email_sent_at")) or outbound_sent.get(key))
+        hold = str(link.get("ack_hold") or "").strip().lower()
+        received = _received_label(link.get("received_status"))
+        so = (link.get("so_number") or "").upper()
+        order = orders_by_so.get(so) or {}
+        stock = stock_by_so.get(so) or "none"
+
+        if key not in seen_unsent and not emailed and received not in _RECEIVED_DONE:
+            seen_unsent.add(key)
+            never_emailed.append({
+                "purchase_order": link.get("po_number") or key,
+                "sales_order": link.get("so_number") or "",
+                "vendor_name": link.get("vendor_name") or po.get("vendor_name") or "",
+                "po_status": link.get("po_status") or po.get("status") or "",
+                "order_date": link.get("po_order_date") or po.get("order_date"),
+            })
+
+        if (
+            key not in seen_overdue
+            and sent
+            and sent_date is not None
+            and key not in acks
+            and hold not in _ACK_HOLD
+            and received not in _RECEIVED_DONE
+            and stock != "full"
+            and today > sent_date + timedelta(days=_ACK_GRACE_DAYS)
+        ):
+            seen_overdue.add(key)
+            overdue.append({
+                "purchase_order": link.get("po_number") or key,
+                "sales_order": link.get("so_number") or "",
+                "vendor_name": link.get("vendor_name") or "",
+                "sent_date": sent_date.isoformat(),
+                "age_days": (today - sent_date).days,
+                "received_status": link.get("received_status") or "Not received",
+            })
+
+        expected = _expected_date(link, order, po)
+        if (
+            key not in seen_past
+            and expected is not None
+            and today > expected
+            and received not in _RECEIVED_DONE
+        ):
+            seen_past.add(key)
+            past_due.append({
+                "purchase_order": link.get("po_number") or key,
+                "sales_order": link.get("so_number") or "",
+                "vendor_name": link.get("vendor_name") or "",
+                "expected_date": expected.isoformat(),
+                "days_late": (today - expected).days,
+                "received_status": link.get("received_status") or "Not received",
+            })
+
+    overdue.sort(key=lambda row: -row["age_days"])
+    past_due.sort(key=lambda row: -row["days_late"])
+    never_emailed.sort(key=lambda row: (row.get("order_date") or "", row["purchase_order"]))
+    open_count = len(orders)
+    stock_share = round(stock_full / open_count * 100, 1) if open_count else None
+    state = "missing" if missing else ("ok" if orders or links else "partial")
+    board = {
+        "open_orders": None if missing else open_count,
+        "colours": {"red": 0, "blue": 0, "purple": 0, "green": 0} if missing else colours,
+        "overdue_acks": None if missing else len(overdue),
+        "past_expected": None if missing else len(past_due),
+        "stock_share_pct": None if missing else stock_share,
+        "stock_full": 0 if missing else stock_full,
+        "stock_partial": 0 if missing else stock_partial,
+        "never_emailed": None if missing else len(never_emailed),
+        "status": _NEUTRAL if missing else (
+            _BAD if (len(overdue) > 5 or len(past_due) > 5) else (
+                _WARN if (overdue or past_due or never_emailed) else _GOOD
+            )
+        ),
+        "overdue_ack_rows": [] if missing else overdue[:_LIST_CAP],
+        "past_expected_rows": [] if missing else past_due[:_LIST_CAP],
+        "never_emailed_rows": [] if missing else never_emailed[:_LIST_CAP],
+        "open_order_rows": [] if missing else open_orders[:_LIST_CAP],
+        "as_of": today.isoformat(),
+    }
+    notes = [
+        _coverage(
+            "board_open", "purchasing", "Open orders by board colour", state,
+            "Open sales orders on the order board, counted by the same colours the board uses: "
+            "red for no purchase order or not sent, blue for sent, purple for shipped, and green "
+            "for stock or received. Sent here follows the board timestamps, not Business Central Open status.",
+        ),
+        _coverage(
+            "board_overdue_acks", "purchasing", "Overdue vendor acknowledgements", state,
+            "Purchase orders with a real sent date, no acknowledgement on the board, and more than "
+            "three days since that sent date. Ignored, on-hold, received, and all-from-stock rows are left out.",
+        ),
+        _coverage(
+            "board_past_expected", "purchasing", "POs past requested or expected date", state,
+            "Open board purchase orders whose expected date, staff override, or requested receipt date "
+            "is before today, and that are not fully received. A partial receipt stays on this list.",
+        ),
+        _coverage(
+            "board_stock", "purchasing", "Open sales orders filled from stock", state,
+            "Share of open board sales orders marked all from stock. Partial stock is counted separately "
+            "and still needs a purchase order for the rest.",
+        ),
+        _coverage(
+            "board_never_emailed", "purchasing", "POs created but never emailed", state,
+            "Board purchase orders with no Sent Items timestamp and no outbound board email. "
+            "Business Central Open or Draft status is not treated as emailed.",
+        ),
+    ]
+    return board, notes
 
 
 def _period_bounds(start: date, end: date) -> dict[str, date]:
@@ -1261,13 +1756,14 @@ def build_kpi_dashboard(bundle: dict, start: date, end: date, today: Optional[da
             "freight_good_pct": 4,
             "freight_warn_pct": 8,
             "order_to_ship_late_days": 14,
+            "ack_overdue_days": _ACK_GRACE_DAYS,
         },
         "sources": {
             name: ("error" if name in errors else "ok")
             for name in (
                 "sales_orders", "sales_invoices", "sales_quotes", "sales_shipments",
                 "purchase_orders", "purchase_invoices", "purchase_receipts",
-                "items", "customers", "open_invoices",
+                "items", "customers", "open_invoices", "order_board",
             )
         },
         "source_errors": errors,
@@ -1287,6 +1783,10 @@ def empty_bundle() -> dict:
         "purchase_orders": [],
         "po_sends": [],
         "acks": [],
+        "order_board_orders": [],
+        "order_board_po_links": [],
+        "order_board_overrides": [],
+        "order_board_communications": [],
         "receipts": [],
         "invoices": [],
         "open_invoices": [],

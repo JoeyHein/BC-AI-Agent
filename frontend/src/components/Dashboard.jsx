@@ -22,9 +22,9 @@ import { useAuth } from '../contexts/AuthContext'
 import OpsAttention from './OpsAttention'
 
 const HELP = {
-  soToPo: 'Average days from the sales order date to the day the purchase order was sent. The sent date is the portal email time when that was recorded, otherwise the purchase order date once the order is open.',
-  ack: 'Average days from the sent date to the Upwardor acknowledgement. A promised receipt date in Business Central is not an acknowledgement.',
-  unacked: 'Purchase orders that have been sent, are not fully received, and have no Upwardor acknowledgement. This is the open list as of the snapshot, not only this month.',
+  soToPo: 'Average days from the sales order date to the day the purchase order was sent. Pairs come from the order board. The sent date is the Sent Items timestamp or the board sent date. Business Central Open status does not prove a purchase order was sent. Sales orders filled from stock are left out of the no-PO count.',
+  ack: 'Average days from the sent date to the vendor acknowledgement on the order board, for every vendor. A promised receipt date in Business Central is not an acknowledgement.',
+  unacked: 'Purchase orders with a real sent date, not fully received, and no acknowledgement on the order board. Ignored and on-hold rows are left out. This is the open list as of the snapshot, not only this month.',
   onTime: 'Share of purchase orders whose first receipt in the month was on or before the required receipt date.',
   sales: 'Posted sales invoices before tax. The arrows compare the same days of the prior month, and the same dates last year.',
   week: 'Posted sales invoices in the week that contains the last day of this snapshot, compared with the week before.',
@@ -39,6 +39,11 @@ const HELP = {
   freight: 'Invoice lines that match the freight words in the product-line file, divided by sales before tax.',
   gauge: 'The gauge is the average sales-order to purchase-order days. The count is orders over the late-day line.',
   vendorBars: 'Average acknowledgement days by vendor. The dashed line is the late-day cutoff.',
+  boardOpen: 'Open sales orders on the order board, counted by board colour: red for no PO or not sent, blue for sent, purple for shipped, green for stock or received.',
+  boardOverdue: 'Purchase orders sent more than 3 days ago that still have no acknowledgement on the order board.',
+  boardPast: 'Board purchase orders whose expected, requested, or staff override date is before today and that are not fully received.',
+  boardStock: 'Share of open board sales orders marked all from stock. Partial stock still needs a purchase order for the rest.',
+  boardEmail: 'Board purchase orders with no Sent Items timestamp and no outbound board email. Business Central Open status is not treated as emailed.',
   trend: 'Posted sales invoices. Weekly is kept for the open month. Last year is the same week or the same month.',
   mix: 'Invoice lines grouped into commercial, residential, and aluminum from the product-line list. Anything else is Other.',
   brands: 'Invoice lines that name LiftMaster, Micanan or McKinnon, or Guardian. The arrow is the change versus the same days of the prior month.',
@@ -135,7 +140,7 @@ function HelpTip({ text }) {
   const [open, setOpen] = useState(false)
   if (!text) return null
   return (
-    <span className="inline-flex flex-col items-end">
+    <span className="relative inline-flex">
       <button
         type="button"
         aria-expanded={open}
@@ -146,7 +151,7 @@ function HelpTip({ text }) {
         i
       </button>
       {open && (
-        <span className="mt-1 max-w-[16rem] rounded-xl bg-odc-900 px-3 py-2 text-left text-xs font-normal normal-case leading-snug tracking-normal text-white shadow-lg">
+        <span className="absolute right-0 top-7 z-20 w-64 rounded-xl bg-odc-900 px-3 py-2 text-left text-xs font-normal normal-case leading-snug tracking-normal text-white shadow-lg">
           {text}
         </span>
       )}
@@ -181,13 +186,17 @@ function KpiTile({ label, value, unit, delta, deltaSuffix = 'vs prior', deltaKin
   return (
     <article className="relative min-w-0 rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-gray-200 sm:p-5">
       <div className={`absolute inset-y-0 left-0 w-1.5 rounded-l-2xl ${tone.bar}`} />
-      <div className="flex items-start justify-between gap-2 pl-2">
-        <p className="min-w-0 truncate text-[11px] font-semibold uppercase tracking-wide text-gray-500 sm:text-xs">{label}</p>
-        <span className="flex items-center gap-1">
-          <PartialMark flag={flag} />
-          <StatusMark status={status} />
+      <div className="pl-2">
+        <div className="flex items-start justify-between gap-2">
+          <p className="min-w-0 flex-1 text-[11px] font-semibold uppercase leading-tight tracking-wide text-gray-500 sm:text-xs">{label}</p>
           <HelpTip text={help} />
-        </span>
+        </div>
+        {(flag && flag !== 'ok') || STATUS_LABEL[status] ? (
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            <PartialMark flag={flag} />
+            <StatusMark status={status} />
+          </div>
+        ) : null}
       </div>
       <p className={`mt-2 pl-2 text-3xl font-semibold leading-none tracking-tight tabular-nums sm:text-4xl ${tone.text}`}>
         {value}
@@ -360,7 +369,12 @@ function Purchasing({ data, coverage, lateDays }) {
   const acks = data?.acknowledgements || {}
   const unacked = data?.unacknowledged || {}
   const onTime = data?.on_time || {}
+  const board = data?.board || {}
+  const colours = board.colours || {}
   const late = card.late_count || 0
+  const colourSub = board.open_orders == null
+    ? null
+    : `Red ${colours.red || 0} · Blue ${colours.blue || 0} · Purple ${colours.purple || 0} · Green ${colours.green || 0}`
   return (
     <Section title="Purchasing">
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -368,6 +382,13 @@ function Purchasing({ data, coverage, lateDays }) {
         <KpiTile label="Vendor ack" value={daysLabel(acks.average_days)} unit="days" status={acks.status} flag={noteState(coverage, 'po_ack')} help={HELP.ack} />
         <KpiTile label="Unacked POs" value={unacked.count == null ? '—' : unacked.count} status={unacked.status} flag={noteState(coverage, 'unacknowledged')} help={HELP.unacked} />
         <KpiTile label="On time" value={pctLabel(onTime.rate_pct)} status={onTime.status} flag={noteState(coverage, 'vendor_ontime')} help={HELP.onTime} />
+      </div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        <KpiTile label="Open orders" value={board.open_orders == null ? '—' : board.open_orders} status={board.status} flag={noteState(coverage, 'board_open')} sub={colourSub} help={HELP.boardOpen} />
+        <KpiTile label="Overdue acks" value={board.overdue_acks == null ? '—' : board.overdue_acks} status={board.overdue_acks > 0 ? 'bad' : (board.overdue_acks == null ? 'neutral' : 'good')} flag={noteState(coverage, 'board_overdue_acks')} help={HELP.boardOverdue} />
+        <KpiTile label="Past expected" value={board.past_expected == null ? '—' : board.past_expected} status={board.past_expected > 0 ? 'warn' : (board.past_expected == null ? 'neutral' : 'good')} flag={noteState(coverage, 'board_past_expected')} help={HELP.boardPast} />
+        <KpiTile label="From stock" value={pctLabel(board.stock_share_pct)} status="neutral" flag={noteState(coverage, 'board_stock')} sub={board.stock_full != null ? `${board.stock_full} full · ${board.stock_partial || 0} partial` : null} help={HELP.boardStock} />
+        <KpiTile label="Never emailed" value={board.never_emailed == null ? '—' : board.never_emailed} status={board.never_emailed > 0 ? 'warn' : (board.never_emailed == null ? 'neutral' : 'good')} flag={noteState(coverage, 'board_never_emailed')} help={HELP.boardEmail} />
       </div>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-5">
@@ -399,17 +420,66 @@ function Purchasing({ data, coverage, lateDays }) {
               { key: 'purchase_order', label: 'Purchase order' },
               { key: 'vendor_name', label: 'Vendor' },
               { key: 'po_sent_date', label: 'PO sent', render: (row) => row.po_sent_date || 'Not sent' },
-              { key: 'source', label: 'Sent date from', render: (row) => row.sent_source === 'portal_email' ? 'Email sent' : row.sent_source === 'bc_order_date' ? 'PO date' : '—' },
+              { key: 'source', label: 'Sent date from', render: (row) => (
+                row.sent_source === 'email_sent_at' || row.sent_source === 'portal_email' || row.sent_source === 'board_email'
+                  ? 'Email sent'
+                  : row.sent_source === 'po_sent_on'
+                    ? 'Board sent date'
+                    : row.sent_source === 'sent_date_unknown'
+                      ? 'Sent, date unknown'
+                      : '—'
+              ) },
               { key: 'days', label: 'Days', align: 'right', render: (row) => row.days == null ? `${row.age_days} open` : row.days },
             ]}
             rows={(card.pairs || []).map((row) => ({ ...row, key: `${row.sales_order}-${row.purchase_order}` }))}
             rowClass={(row) => (row.highlight ? 'bg-red-50 text-red-900' : '')}
           />
-          {card.sales_orders_without_po > 0 && (
+          {(card.sales_orders_without_po > 0 || card.sales_orders_from_stock > 0) && (
             <p className="px-3 py-3 text-xs text-gray-500">
-              {card.sales_orders_without_po} sales order{card.sales_orders_without_po === 1 ? '' : 's'} in this range with no linked purchase order.
+              {card.sales_orders_without_po > 0
+                ? `${card.sales_orders_without_po} sales order${card.sales_orders_without_po === 1 ? '' : 's'} in this range with no linked purchase order.`
+                : 'Every sales order in this range is linked to a purchase order or filled from stock.'}
+              {card.sales_orders_from_stock > 0 ? ` ${card.sales_orders_from_stock} filled from stock ${card.sales_orders_from_stock === 1 ? 'is' : 'are'} left out of the no-PO count.` : ''}
             </p>
           )}
+        </Details>
+        <Details title="Order board follow-up" count={(board.overdue_acks || 0) + (board.past_expected || 0) + (board.never_emailed || 0)}>
+          <p className="px-3 pt-3 text-xs font-semibold uppercase tracking-wide text-gray-400">Overdue acknowledgements</p>
+          <Table
+            columns={[
+              { key: 'purchase_order', label: 'PO' },
+              { key: 'sales_order', label: 'Sales order' },
+              { key: 'vendor_name', label: 'Vendor' },
+              { key: 'sent_date', label: 'Sent' },
+              { key: 'age_days', label: 'Age (days)', align: 'right' },
+            ]}
+            rows={(board.overdue_ack_rows || []).map((row) => ({ ...row, key: `od-${row.purchase_order}` }))}
+            rowClass={() => 'bg-red-50'}
+          />
+          <p className="px-3 pt-3 text-xs font-semibold uppercase tracking-wide text-gray-400">Past expected date</p>
+          <Table
+            columns={[
+              { key: 'purchase_order', label: 'PO' },
+              { key: 'sales_order', label: 'Sales order' },
+              { key: 'vendor_name', label: 'Vendor' },
+              { key: 'expected_date', label: 'Expected' },
+              { key: 'days_late', label: 'Days late', align: 'right' },
+              { key: 'received_status', label: 'Received' },
+            ]}
+            rows={(board.past_expected_rows || []).map((row) => ({ ...row, key: `late-${row.purchase_order}` }))}
+            rowClass={(row) => (row.received_status === 'Partial' ? 'bg-amber-50' : 'bg-red-50')}
+          />
+          <p className="px-3 pt-3 text-xs font-semibold uppercase tracking-wide text-gray-400">Created but never emailed</p>
+          <Table
+            columns={[
+              { key: 'purchase_order', label: 'PO' },
+              { key: 'sales_order', label: 'Sales order' },
+              { key: 'vendor_name', label: 'Vendor' },
+              { key: 'po_status', label: 'BC status' },
+              { key: 'order_date', label: 'PO date' },
+            ]}
+            rows={(board.never_emailed_rows || []).map((row) => ({ ...row, key: `mail-${row.purchase_order}` }))}
+          />
         </Details>
         <Details title="Acknowledgement and on-time by vendor" count={(acks.vendors || []).length + (onTime.vendors || []).length}>
           <p className="px-3 pt-3 text-xs font-semibold uppercase tracking-wide text-gray-400">Acknowledgement days</p>
@@ -446,6 +516,7 @@ function Purchasing({ data, coverage, lateDays }) {
                   { key: 'number', label: 'PO' },
                   { key: 'sent_date', label: 'Sent' },
                   { key: 'age_days', label: 'Age (days)', align: 'right' },
+                  { key: 'received_status', label: 'Received' },
                   { key: 'amount', label: 'Amount', align: 'right', render: (row) => moneyExact(row.amount) },
                 ]}
                 rows={(vendor.purchase_orders || []).map((row) => ({ ...row, key: row.number }))}
@@ -814,7 +885,10 @@ function Dashboard() {
       {can('production.view') && <OpsAttention />}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-xl font-semibold tracking-tight text-gray-900 sm:text-2xl">KPI dashboard</h1>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-gray-900 sm:text-2xl">KPI dashboard</h1>
+            <p className="mt-1 text-sm text-gray-500">Purchasing numbers come from the order board and Business Central. Sales, margin, and inventory still come from Business Central.</p>
+          </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
             <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-500" />On track</span>
             <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-500" />Watch</span>
