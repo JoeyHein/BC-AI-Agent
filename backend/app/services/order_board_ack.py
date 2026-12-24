@@ -30,7 +30,13 @@ from app.db.models import (
     OrderBoardPoLink,
 )
 from app.services.late_orders import parse_date
-from app.services.order_board_status import ack_token, classify_row
+from app.services.order_board_status import (
+    ack_token,
+    ack_tokens_in,
+    associated_ack,
+    classify_row,
+    shipping_mentioned,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +63,6 @@ _HOLD = {
 }
 _TPL = re.compile(r"\b3\s*pl\b|redcliff", re.IGNORECASE)
 _PO_RE = re.compile(r"\bPO-?\s*(\d{3,8})\b", re.IGNORECASE)
-_SHIP_RE = re.compile(r"packing\s*slip|pack(?:ing)?\s*list|\bshipped\b", re.IGNORECASE)
 _INVOICE_RE = re.compile(r"\binvoice\b", re.IGNORECASE)
 _REVISION_RE = re.compile(r"\brevis", re.IGNORECASE)
 _ETA_RE = re.compile(r"\beta\b|expected|ready date", re.IGNORECASE)
@@ -484,7 +489,7 @@ def message_kind(message: dict, text: str) -> str:
     outbound = "sent" in folder
     if outbound and _ACK_RE.search(text) and "could you please send the acknowledgement" in text.lower():
         return "reminder"
-    if _SHIP_RE.search(text):
+    if shipping_mentioned(text):
         return "packing_slip"
     if _INVOICE_RE.search(text):
         return "invoice"
@@ -512,14 +517,14 @@ def record_communications(db: Session, messages: list) -> int:
         text = _message_text(message)
         numbers = po_numbers_in(text)
         if not numbers:
-            token = ack_token(text)
-            if token:
+            for token in ack_tokens_in(text):
                 for link in links:
                     if ack_token(link.ack_override or "") == token or ack_token(link.vendor_ack or "") == token:
-                        numbers = [link.po_number]
-                        break
+                        if link.po_number not in numbers:
+                            numbers.append(link.po_number)
         for po_number in numbers:
             rows = by_po.get(po_number) or [None]
+            ack = associated_ack(text, po_number)
             for link in rows:
                 so = link.so_number if link is not None else ""
                 if record_communication(
@@ -540,7 +545,7 @@ def record_communications(db: Session, messages: list) -> int:
                 ):
                     added += 1
                     if link is not None:
-                        _apply_message_to_link(link, message, text)
+                        _apply_message_to_link(link, message, text, ack=ack)
     db.flush()
     return added
 
@@ -737,7 +742,7 @@ def _apply_audit(db: Session, row: dict, *, kind: str) -> bool:
     return True
 
 
-def _apply_message_to_link(link: OrderBoardPoLink, message: dict, text: str) -> None:
+def _apply_message_to_link(link: OrderBoardPoLink, message: dict, text: str, ack: str = "") -> None:
     kind = message_kind(message, text)
     when = _message_time(message)
     if kind == "packing_slip":
@@ -747,7 +752,14 @@ def _apply_message_to_link(link: OrderBoardPoLink, message: dict, text: str) -> 
         if link.shipped_on is None and when is not None:
             link.shipped_on = when.date()
     if kind == "ack" and not link.ack_override:
-        token = ack_token(text)
+        token = ack_token(ack) or associated_ack(text, link.po_number)
+        if not token:
+            tokens = ack_tokens_in(text)
+            known = ack_token(link.ack_override or "") or ack_token(link.vendor_ack or "")
+            if known and known in tokens:
+                token = known
+            elif len(tokens) == 1 and not po_numbers_in(text):
+                token = tokens[0]
         if token and not link.vendor_ack:
             link.vendor_ack = token
             link.vendor_ack_on = when.date() if when else None

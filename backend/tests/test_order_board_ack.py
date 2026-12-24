@@ -149,6 +149,40 @@ class TestOverdue:
         assert "slip.pdf" in comm.attachment_names
         assert "graph://" in comm.attachment_refs
 
+    def test_not_yet_shipped_is_not_logged_as_a_packing_slip(self, db):
+        _add(db, "SO-001501", "PO-001501")
+        record_communications(db, [{
+            "id": "delay-1",
+            "folder": "inbox",
+            "subject": "PO-001501",
+            "bodyPreview": "This order has not yet shipped",
+            "receivedDateTime": "2026-12-14T15:00:00Z",
+            "from_address": "mpadda@upwardor.com",
+        }])
+        db.commit()
+        link = db.query(OrderBoardPoLink).one()
+        assert link.packing_slip_in is False
+        comm = db.query(OrderBoardCommunication).one()
+        assert comm.kind != "packing_slip"
+
+    def test_s_ord_only_packing_slips_resolve_to_each_linked_purchase_order(self, db):
+        _add(db, "SO-001438", "PO-001138", vendor_ack="S-ORD117227")
+        _add(db, "SO-001431", "PO-001131", vendor_ack="S-ORD117209")
+        record_communications(db, [{
+            "id": "slip-sord",
+            "folder": "inbox",
+            "subject": "Packing slips",
+            "bodyPreview": "Packing slip S-ORD117227 and packing slip S-ORD117209",
+            "receivedDateTime": "2026-12-14T15:00:00Z",
+            "from_address": "mpadda@upwardor.com",
+        }])
+        db.commit()
+        by_po = {row.po_number: row for row in db.query(OrderBoardPoLink).all()}
+        assert by_po["PO-001138"].packing_slip_in is True
+        assert by_po["PO-001131"].packing_slip_in is True
+        logged = {row.po_number for row in db.query(OrderBoardCommunication).all()}
+        assert logged == {"PO-001138", "PO-001131"}
+
 
 class TestReminders:
     def test_one_email_per_vendor_and_erin_is_dropped(self, db):

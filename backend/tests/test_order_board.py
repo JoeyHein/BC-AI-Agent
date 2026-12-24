@@ -55,8 +55,13 @@ from app.services.order_board_service import (
 from app.services.order_board_elevated import elevated_snapshot
 from app.services.order_board_status import (
     SEED_FULL_STOCK,
+    associated_ack,
+    board_from_records,
     build_board,
+    classify_row,
+    receipt_status,
     shipment_status,
+    shipping_mentioned,
     television_rows,
 )
 from app.services.staff_permissions import permission_for
@@ -185,6 +190,116 @@ class TestQuantitiesNotHeaderFlags:
         row = _by_so(board, "SO-001504")
         assert row["received_status"] == "Received"
         assert row["colour"] == "green"
+
+    def test_partial_receipt_is_not_green(self):
+        po = _po("PO-001505", status="Open", purchaseOrderLines=[
+            {
+                "lineType": "Item",
+                "quantity": 4,
+                "receivedQuantity": 2,
+                "description": "SO-001505",
+            },
+            {
+                "lineType": "Item",
+                "quantity": 1,
+                "receivedQuantity": 0,
+                "description": "Tracks",
+            },
+        ])
+        assert receipt_status(po) == "Partial"
+        board = build_board([_so("SO-001505")], [po])
+        row = _by_so(board, "SO-001505")
+        assert row["received_status"] == "Partial"
+        assert row["colour"] == "blue"
+        assert "Partial receipt" in row["badges"]
+        assert "Received" not in row["badges"]
+
+    def test_partial_upwardor_with_packing_slip_is_purple(self):
+        board = build_board(
+            [_so("SO-001506")],
+            [_po(
+                "PO-001506",
+                status="Open",
+                ship_notice_status="shipped",
+                purchaseOrderLines=[{
+                    "description": "SO-001506",
+                    "lineType": "Item",
+                    "quantity": 2,
+                    "receivedQuantity": 1,
+                }],
+            )],
+        )
+        row = _by_so(board, "SO-001506")
+        assert row["received_status"] == "Partial"
+        assert row["colour"] == "purple"
+        assert "Partial receipt" in row["badges"]
+
+    def test_stored_partial_receipt_is_not_treated_as_received(self):
+        board = board_from_records(
+            [{
+                "so_number": "SO-001507",
+                "stock": "none",
+                "shipped_status": "Not shipped",
+                "credit": False,
+                "amount": 100,
+            }],
+            [{
+                "so_number": "SO-001507",
+                "po_number": "PO-001507",
+                "po_sent": True,
+                "received_status": "Partial",
+                "upwardor": True,
+                "packing_slip_in": True,
+                "vendor_name": "Upwardor",
+            }],
+        )
+        row = _by_so(board, "SO-001507")
+        assert row["colour"] == "purple"
+        assert row["received_status"] == "Partial"
+        assert "Partial receipt" in row["badges"]
+        green = board_from_records(
+            [{
+                "so_number": "SO-001508",
+                "stock": "none",
+                "shipped_status": "Not shipped",
+                "credit": False,
+            }],
+            [{
+                "so_number": "SO-001508",
+                "po_number": "PO-001508",
+                "po_sent": True,
+                "received_status": "Received",
+                "upwardor": True,
+                "packing_slip_in": True,
+            }],
+        )
+        assert _by_so(green, "SO-001508")["colour"] == "green"
+
+
+class TestMailParsingHelpers:
+    def test_associated_ack_does_not_bleed_across_purchase_orders(self):
+        text = "PO-001138 Ack: S-ORD117227\nPO-001131 Ack: S-ORD117209"
+        assert associated_ack(text, "PO-001138") == "S-ORD117227"
+        assert associated_ack(text, "PO-001131") == "S-ORD117209"
+
+    def test_shipping_mentioned_ignores_negation_and_future_tense(self):
+        assert shipping_mentioned("Packing slip attached. Shipped.") is True
+        assert shipping_mentioned("This order has not yet shipped") is False
+        assert shipping_mentioned("The door hasn't shipped") is False
+        assert shipping_mentioned("We will ship next week") is False
+        assert shipping_mentioned("Item is unshipped") is False
+        assert shipping_mentioned("Will be shipped Friday") is False
+        colour, badges = classify_row(
+            stock="none",
+            has_po=True,
+            sent=True,
+            received=False,
+            upwardor=False,
+            packing_slip_in=False,
+            partial=True,
+        )
+        assert colour == "blue"
+        assert "Partial receipt" in badges
 
 
 class TestEverySalesOrderIsListed:

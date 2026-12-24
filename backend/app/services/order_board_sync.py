@@ -35,15 +35,18 @@ from app.services.late_orders import normalize_so, parse_date
 from app.services.order_board_service import ensure_seed_overrides
 from app.services.order_board_status import (
     STOCK_VALUES,
+    ack_digits,
+    ack_token,
+    associated_ack,
     clean_work_description,
     is_credit,
-    ack_token,
     is_upwardor,
     po_expected_date,
     po_key,
     receipt_status,
     sent_signal,
     shipment_status,
+    shipping_mentioned,
     so_numbers_on_purchase_order,
     work_description_on_order,
 )
@@ -61,7 +64,6 @@ SEED_PATH = Path(__file__).resolve().parents[2] / "data" / "order_board_stock_se
 
 _PO_RE = re.compile(r"\bPO-?\s*(\d{3,8})\b", re.IGNORECASE)
 _ACK_RE = re.compile(r"\bS-?\s*ORD\s*(\d{3,8})\b", re.IGNORECASE)
-_SHIP_RE = re.compile(r"packing\s*slip|pack(?:ing)?\s*list|\bshipped\b|on the truck", re.IGNORECASE)
 _EXPECT_RE = re.compile(
     r"(?:expected|promised|eta|ready(?:\s+by)?)[^0-9]{0,24}(\d{4}-\d{2}-\d{2})",
     re.IGNORECASE,
@@ -96,21 +98,37 @@ def _iso_dt(value) -> Optional[datetime]:
     return parsed
 
 
+def _message_blob(message: dict) -> str:
+    subject = str(message.get("subject") or "")
+    body = str(message.get("bodyPreview") or message.get("body") or "")
+    if isinstance(message.get("body"), dict):
+        body = str(message["body"].get("content") or "")
+    names = []
+    for item in message.get("attachments") or []:
+        if isinstance(item, dict):
+            names.append(str(item.get("name") or ""))
+        elif item:
+            names.append(str(item))
+    return "\n".join(part for part in (subject, body, " ".join(names)) if part)
+
+
+def _message_is_sent(message: dict, folder: str, sender: str) -> bool:
+    return "sent" in folder or sender.endswith("@opendc.ca") or bool(message.get("sent_by_us"))
+
+
 def scan_messages(messages: list) -> dict:
     """Fold Outlook messages into per-purchase-order evidence.
 
     Keys are ``po_key`` digits. Values never include a display send date.
+    Each purchase order keeps the S-ORD acknowledgement associated with
+    that purchase order, not the first S-ORD in the whole email.
     """
     found: dict = {}
     for message in messages or []:
         if not isinstance(message, dict):
             continue
         folder = str(message.get("folder") or message.get("parentFolderId") or "").lower()
-        subject = str(message.get("subject") or "")
-        body = str(message.get("bodyPreview") or message.get("body") or "")
-        if isinstance(message.get("body"), dict):
-            body = str(message["body"].get("content") or "")
-        blob = f"{subject}\n{body}"
+        blob = _message_blob(message)
         if _self_addressed(message):
             continue
         sent_at = _iso_dt(message.get("sentDateTime") or message.get("receivedDateTime"))
@@ -119,7 +137,9 @@ def scan_messages(messages: list) -> dict:
             or message.get("from_address")
             or ""
         ).lower()
-        is_sent = "sent" in folder or sender.endswith("@opendc.ca") or bool(message.get("sent_by_us"))
+        is_sent = _message_is_sent(message, folder, sender)
+        shipped = (not is_sent) and shipping_mentioned(blob)
+        expected = _EXPECT_RE.search(blob)
         for match in _PO_RE.finditer(blob):
             key = po_key(f"PO-{match.group(1)}")
             if not key:
@@ -128,21 +148,61 @@ def scan_messages(messages: list) -> dict:
             if is_sent and sent_at and (slot.get("email_sent_at") is None or sent_at < slot["email_sent_at"]):
                 slot["email_sent_at"] = sent_at
                 slot["po_sent"] = True
-            ack = _ACK_RE.search(blob)
+            ack = associated_ack(blob, f"PO-{match.group(1)}")
             if ack and not is_sent:
-                slot["vendor_ack"] = f"S-ORD {ack.group(1)}"
+                digits = ack_digits(ack)
+                slot["vendor_ack"] = f"S-ORD {digits}" if digits else ack
                 slot["vendor_ack_on"] = parse_date(sent_at)
                 slot["ack_source"] = "email"
                 slot["po_sent"] = True
-            if not is_sent and _SHIP_RE.search(blob):
+            if shipped:
                 slot["packing_slip_in"] = True
                 slot["packing_slip"] = "Packing slip in"
                 slot["shipped_on"] = parse_date(sent_at)
                 slot["po_sent"] = True
-            expected = _EXPECT_RE.search(blob)
             if expected and not is_sent and "expected_on" not in slot:
                 slot["expected_on"] = parse_date(expected.group(1))
                 slot["expected_source"] = "vendor"
+    return found
+
+
+def scan_ack_evidence(messages: list) -> dict:
+    """Inbound S-ORD evidence, keyed by acknowledgement digits.
+
+    Upwardor packing slips often name only ``S-ORD…``. The sync later
+    maps those digits onto the purchase order that already carries that
+    acknowledgement.
+    """
+    found: dict = {}
+    for message in messages or []:
+        if not isinstance(message, dict):
+            continue
+        folder = str(message.get("folder") or message.get("parentFolderId") or "").lower()
+        blob = _message_blob(message)
+        if _self_addressed(message):
+            continue
+        sent_at = _iso_dt(message.get("sentDateTime") or message.get("receivedDateTime"))
+        sender = str(
+            ((message.get("from") or {}).get("emailAddress") or {}).get("address")
+            or message.get("from_address")
+            or ""
+        ).lower()
+        if _message_is_sent(message, folder, sender):
+            continue
+        shipped = shipping_mentioned(blob)
+        for match in _ACK_RE.finditer(blob):
+            key = match.group(1)
+            if not key:
+                continue
+            slot = found.setdefault(key, {})
+            slot["vendor_ack"] = f"S-ORD {match.group(1)}"
+            slot["vendor_ack_on"] = parse_date(sent_at)
+            slot["ack_source"] = "email"
+            slot["po_sent"] = True
+            if shipped:
+                slot["packing_slip_in"] = True
+                slot["packing_slip"] = "Packing slip in"
+                slot["shipped_on"] = parse_date(sent_at)
     return found
 
 
@@ -520,10 +580,43 @@ def _manual_link(db: Session, so: str, po: str, vendor_name: str, vendor_number:
     return row
 
 
-def _link_facts(po: dict, mail: dict, received_keys: set) -> dict:
+def _ack_mail_for(po_or_ack: str, ack_mail: Optional[dict]) -> dict:
+    digits = ack_digits(po_or_ack or "")
+    if not digits or not ack_mail:
+        return {}
+    return ack_mail.get(digits) or {}
+
+
+def _merge_mail(primary: dict, extra: dict) -> dict:
+    merged = dict(primary or {})
+    extra = extra or {}
+    if extra.get("po_sent"):
+        merged["po_sent"] = True
+    if extra.get("vendor_ack") and not merged.get("vendor_ack"):
+        merged["vendor_ack"] = extra["vendor_ack"]
+        merged["vendor_ack_on"] = extra.get("vendor_ack_on")
+        merged["ack_source"] = extra.get("ack_source") or merged.get("ack_source")
+    elif extra.get("vendor_ack_on") and not merged.get("vendor_ack_on"):
+        merged["vendor_ack_on"] = extra["vendor_ack_on"]
+    if extra.get("packing_slip_in"):
+        merged["packing_slip_in"] = True
+        merged["packing_slip"] = extra.get("packing_slip") or merged.get("packing_slip") or "Packing slip in"
+        if extra.get("shipped_on") and not merged.get("shipped_on"):
+            merged["shipped_on"] = extra["shipped_on"]
+        merged["po_sent"] = True
+    return merged
+
+
+def _link_facts(po: dict, mail: dict, ack_mail: Optional[dict] = None) -> dict:
+    """Facts for an open purchase order.
+
+    Line quantities decide received status. A posted receipt header does
+    not mark an open purchase order fully received: partial receipts stay
+    on ``purchaseOrders`` with some quantity still outstanding.
+    """
     signal = sent_signal(po)
     key = po_key(po.get("number"))
-    received = "Received" if key in received_keys else receipt_status(po)
+    received = receipt_status(po)
     facts = {
         "po_number": po.get("number"),
         "vendor_name": po.get("vendorName") or po.get("vendor_name") or "",
@@ -544,7 +637,9 @@ def _link_facts(po: dict, mail: dict, received_keys: set) -> dict:
     if expected:
         facts["expected_on"] = expected
         facts["expected_source"] = "po"
-    extra = mail.get(key) or {}
+    extra = _merge_mail(mail.get(key) or {}, _ack_mail_for(facts["vendor_ack"], ack_mail))
+    if extra.get("vendor_ack"):
+        extra = _merge_mail(extra, _ack_mail_for(extra.get("vendor_ack"), ack_mail))
     if extra.get("po_sent"):
         facts["po_sent"] = True
     if extra.get("email_sent_at"):
@@ -562,6 +657,8 @@ def _link_facts(po: dict, mail: dict, received_keys: set) -> dict:
         facts["packing_slip_in"] = True
         facts["packing_slip"] = extra.get("packing_slip") or "Packing slip in"
         facts["po_sent"] = True
+        if extra.get("shipped_on"):
+            facts["shipped_on"] = extra["shipped_on"]
     return facts
 
 
@@ -592,10 +689,18 @@ def _fill_link(row: OrderBoardPoLink, facts: dict, now: datetime) -> None:
     if facts.get("vendor_ack") and not row.ack_override:
         # A Work Description acknowledgement is already on this link.
         # Do not replace it with a different vendor order number.
-        if not ack_token(row.vendor_ack or ""):
+        incoming = ack_token(facts["vendor_ack"] or "")
+        current = ack_token(row.vendor_ack or "")
+        email_sourced = (row.ack_source or "") in {"", "email"}
+        if not current:
             row.vendor_ack = facts["vendor_ack"]
             if row.ack_source != "audit":
                 row.ack_source = facts.get("ack_source") or row.ack_source or "email"
+        elif incoming and incoming != current and email_sourced:
+            # Correct a previous email bleed where the first S-ORD in a
+            # multi-PO message was copied onto every purchase order.
+            row.vendor_ack = facts["vendor_ack"]
+            row.ack_source = facts.get("ack_source") or "email"
     if facts.get("vendor_ack_on") and not row.ack_on_override:
         if row.vendor_ack_on is None or facts.get("vendor_ack"):
             row.vendor_ack_on = facts["vendor_ack_on"]
@@ -609,11 +714,38 @@ def _fill_link(row: OrderBoardPoLink, facts: dict, now: datetime) -> None:
         row.packing_slip = facts.get("packing_slip") or row.packing_slip or "Packing slip in"
         if row.shipped_on is None and facts.get("shipped_on"):
             row.shipped_on = facts["shipped_on"]
-    if facts.get("received_status") == "Received" or row.received_status != "Received":
-        if facts.get("received_status"):
-            row.received_status = facts["received_status"]
+    if facts.get("received_status"):
+        # Refresh from the current line quantities so a purchase order that
+        # was wrongly marked Received can correct to Partial.
+        row.received_status = facts["received_status"]
     row.upwardor = bool(facts.get("upwardor") or row.upwardor)
     row.updated_at = now
+
+
+def _apply_ack_evidence(db: Session, ack_mail: dict, now: datetime) -> None:
+    """Map S-ORD-only packing slips onto the purchase orders that carry those acks."""
+    if not ack_mail:
+        return
+    for link in db.query(OrderBoardPoLink).all():
+        if link.ignored:
+            continue
+        extra = _ack_mail_for(link.ack_override or link.vendor_ack or "", ack_mail)
+        if not extra:
+            continue
+        if extra.get("vendor_ack") and not link.ack_override and not ack_token(link.vendor_ack or ""):
+            link.vendor_ack = extra["vendor_ack"]
+            if extra.get("vendor_ack_on") and not link.ack_on_override:
+                link.vendor_ack_on = extra["vendor_ack_on"]
+            if link.ack_source != "audit":
+                link.ack_source = extra.get("ack_source") or link.ack_source or "email"
+        if extra.get("packing_slip_in"):
+            link.packing_slip_in = True
+            link.packing_slip = extra.get("packing_slip") or link.packing_slip or "Packing slip in"
+            if link.shipped_on is None and extra.get("shipped_on"):
+                link.shipped_on = extra["shipped_on"]
+        if extra.get("po_sent"):
+            link.po_sent = True
+        link.updated_at = now
 
 
 def merge_purchase_order_cards(purchase_orders: list, cards: Optional[list]) -> dict:
@@ -661,6 +793,7 @@ def apply_snapshot(
     blocked = _global_ignored(db)
     cards_by_key = merge_purchase_order_cards(purchase_orders, purchase_order_cards)
     mail = scan_messages(messages or [])
+    ack_mail = scan_ack_evidence(messages or [])
     work = {
         normalize_so(str(key)) or str(key): clean_work_description(value)
         for key, value in (work_descriptions or {}).items()
@@ -717,7 +850,7 @@ def apply_snapshot(
     for po in purchase_orders or []:
         if "cancel" in str(po.get("status") or "").lower():
             continue
-        facts = _link_facts(po, mail, received_keys)
+        facts = _link_facts(po, mail, ack_mail)
         po_number = facts["po_number"]
         if not po_number or po_number in blocked:
             continue
@@ -797,7 +930,7 @@ def apply_snapshot(
         key = po_key(current.po_number)
         po = open_by_key.get(key)
         if po is not None:
-            _fill_link(current, _link_facts(po, mail, received_keys), now)
+            _fill_link(current, _link_facts(po, mail, ack_mail), now)
         elif key in received_keys:
             current.received_status = "Received"
             if not current.vendor_name and receipt_vendor.get(key):
@@ -812,6 +945,8 @@ def apply_snapshot(
         saved = db.query(OrderBoardPoNote).filter(OrderBoardPoNote.po_number == current.po_number).one_or_none()
         if saved is not None:
             _apply_po_note(current, saved)
+
+    _apply_ack_evidence(db, ack_mail, now)
 
     if blocked:
         for current in db.query(OrderBoardPoLink).filter(OrderBoardPoLink.po_number.in_(blocked)).all():
