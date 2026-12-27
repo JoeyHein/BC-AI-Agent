@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { Link, useNavigate } from 'react-router-dom'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { ordersApi } from '../../api/customerClient'
 import { useCustomerAuth } from '../../contexts/CustomerAuthContext'
 import { formatDate } from '../../utils/datetime'
@@ -8,6 +8,17 @@ import { formatDate } from '../../utils/datetime'
 function MyOrders() {
   const [filter, setFilter] = useState('all')
   const { isBCLinked } = useCustomerAuth()
+  const navigate = useNavigate()
+  const reorderMutation = useMutation({
+    mutationFn: (orderId) => ordersApi.reorder(orderId),
+    onSuccess: (response) => {
+      const newId = response.data?.id
+      if (newId) navigate(`/saved-quotes/${newId}`)
+    },
+    onError: (err) => {
+      alert(err.response?.data?.detail || 'Could not start a reorder.')
+    },
+  })
 
   const { data: orders, isLoading, error } = useQuery({
     queryKey: ['orders'],
@@ -172,6 +183,13 @@ function MyOrders() {
                   >
                     Track Order
                   </Link>
+                  <button
+                    onClick={() => reorderMutation.mutate(order.id)}
+                    disabled={reorderMutation.isPending}
+                    className="text-sm font-medium text-odc-600 hover:text-odc-500 disabled:opacity-50"
+                  >
+                    Reorder / Duplicate
+                  </button>
                 </div>
               </div>
             </div>

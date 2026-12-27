@@ -521,7 +521,7 @@ def permission_for(method: str, path: str):
         return _level(method, "quotes.view", "quotes.edit")
     if path == "/api/admin/customers/bc-customers" and method in _SAFE:
         return ("any", "customers.view", "configurator.use")
-    if path.startswith("/api/admin/customers") or path.startswith("/api/admin/install-referrals"):
+    if path.startswith("/api/admin/customers") or path.startswith("/api/admin/install-referrals") or path.startswith("/api/admin/install-handoffs"):
         return _level(method, "customers.view", "customers.edit")
     if path.startswith("/api/admin/delay-alerts"):
         # Reading the queue is a sales-order view. Approving a draft sends

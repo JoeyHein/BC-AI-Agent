@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { savedQuotesApi, customerDoorConfigApi } from '../../api/customerClient'
+import { savedQuotesApi, customerDoorConfigApi, orderingProfileApi, operatorFitApi } from '../../api/customerClient'
+import InstallHandoffToggle from './InstallHandoffToggle'
 import { useCustomerAuth } from '../../contexts/CustomerAuthContext'
 import DoorPreview from '../DoorPreview'
 import DesignerStage from './DesignerStage'
@@ -60,6 +61,7 @@ function QuoteBuilder() {
   const [runningStatus, setRunningStatus] = useState('idle')
   const previewRequest = useRef(0)
   const advanceTimer = useRef(null)
+  const defaultsApplied = useRef(false)
   const [savedQuoteId, setSavedQuoteId] = useState(id ? parseInt(id) : null)
   const { user, isBCLinked, isHomeBuilder } = useCustomerAuth()
 
@@ -82,6 +84,29 @@ function QuoteBuilder() {
     },
   })
 
+  const { data: orderingProfile } = useQuery({
+    queryKey: ['orderingProfile'],
+    queryFn: async () => {
+      const response = await orderingProfileApi.get()
+      return response.data
+    },
+  })
+
+  useEffect(() => {
+    if (isEditing || defaultsApplied.current || !orderingProfile?.apply) return
+    const doorDefaults = orderingProfile.door || {}
+    if (!Object.keys(doorDefaults).length && !orderingProfile.delivery_type) return
+    defaultsApplied.current = true
+    setDoors((prev) => prev.map((door, index) => (
+      index === 0
+        ? { ...door, ...doorDefaults }
+        : door
+    )))
+    if (orderingProfile.delivery_type && !deliveryType) {
+      setDeliveryType(orderingProfile.delivery_type)
+    }
+  }, [orderingProfile, isEditing])
+
   // Load existing quote data
   useEffect(() => {
     if (existingQuote) {
@@ -95,9 +120,12 @@ function QuoteBuilder() {
         const genUid = () => (typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID()
           : `door-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`)
-        setDoors(existingQuote.config_data.doors.map(d =>
-          d?.door_uid ? d : { ...d, door_uid: genUid() }
-        ))
+        setDoors(existingQuote.config_data.doors.map(d => {
+          const merged = { ...createEmptyDoor(), ...(d || {}) }
+          if (!merged.door_uid) merged.door_uid = genUid()
+          if (!merged.hardware) merged.hardware = createEmptyDoor().hardware
+          return merged
+        }))
       } else if (existingQuote.config_data) {
         // Legacy single door format
         setDoors([{
@@ -614,10 +642,12 @@ function QuoteBuilder() {
                   windowQty: 0,
                   glassPaneType: null,
                   glassColor: null,
-                  trackMount: 'bracket',
+                  trackMount: orderingProfile?.door?.trackMount || 'bracket',
                   mountSurface: 'wood',
-                  trackRadius: type === 'commercial' || type === 'aluminium' ? '15' : '12',
-                  trackThickness: type === 'commercial' || type === 'aluminium' ? '3' : '2',
+                  trackRadius: orderingProfile?.door?.trackRadius || (type === 'commercial' || type === 'aluminium' ? '15' : '12'),
+                  trackThickness: orderingProfile?.door?.trackThickness || (type === 'commercial' || type === 'aluminium' ? '3' : '2'),
+                  astragalSize: orderingProfile?.door?.astragalSize || '3',
+                  liftType: orderingProfile?.door?.liftType || 'standard',
                 }
                 updateCurrentDoor(updates)
                 const door = { ...currentDoor, ...updates }
@@ -803,6 +833,7 @@ function QuoteBuilder() {
             onConfirmSubmit={handleConfirmSubmit}
             onUpdateDoor={updateDoorAt}
             user={user}
+            savedQuoteId={savedQuoteId}
           />
         )}
       </div>
@@ -2445,17 +2476,32 @@ function WindowsStep({ door, windowInserts, windowInsertsShort, commercialWindow
 }
 
 function HardwareStep({ door, trackOptions, hardwareOptions, operatorOptions, onChange }) {
-  const opData = operatorOptions?.[door.doorType] || operatorOptions?.residential || {}
   const doorHeightInches = door.doorHeight || 0
   const isOverTenFeetTall = doorHeightInches > 120
+  const { data: fitted } = useQuery({
+    queryKey: ['operatorFit', door.doorType, door.doorSeries, door.doorWidth, door.doorHeight, door.liftType, door.doorWeight],
+    queryFn: async () => {
+      const response = await operatorFitApi.fit({
+        doorType: door.doorType || 'residential',
+        doorSeries: door.doorSeries,
+        doorWidth: door.doorWidth,
+        doorHeight: door.doorHeight,
+        doorWeight: door.doorWeight,
+        liftType: door.liftType || 'standard',
+      })
+      return response.data
+    },
+    enabled: !!door.doorType,
+  })
+  const opData = fitted || operatorOptions?.[door.doorType] || operatorOptions?.residential || {}
 
-  // Filter out chain/belt rail operators for doors over 10' tall (height, not width)
+  // Fitted list already drops operators that do not match this door.
   const operatorBrands = Object.fromEntries(
-    Object.entries(opData.operators || {}).map(([brand, items]) => [
+    Object.entries(opData.operators || {}).filter(([brand]) => /liftmaster|nice|micanan/i.test(brand)).map(([brand, items]) => [
       brand,
       items.map(op => ({
         ...op,
-        disabled: isOverTenFeetTall && /chain|belt/i.test(op.name),
+        disabled: isOverTenFeetTall && /chain|belt/i.test(op.name) && !/jackshaft|rjo/i.test(op.name),
       }))
     ])
   )
@@ -2856,8 +2902,8 @@ function HardwareStep({ door, trackOptions, hardwareOptions, operatorOptions, on
               hardware: { panels: true, tracks: true, springs: true, struts: true, hardwareKits: true, weatherStripping: true, bottomRetainer: true, shafts: true }
             })}
             className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-all ${
-              door.hardware.panels !== false && door.hardware.tracks !== false && door.hardware.springs !== false
-                && door.hardware.hardwareKits !== false && door.hardware.shafts !== false
+              (door.hardware || {}).panels !== false && (door.hardware || {}).tracks !== false && (door.hardware || {}).springs !== false
+                && (door.hardware || {}).hardwareKits !== false && (door.hardware || {}).shafts !== false
                 ? 'border-odc-500 bg-blue-50 text-odc-700'
                 : 'border-gray-300 text-gray-600 hover:border-gray-400'
             }`}
@@ -2869,7 +2915,7 @@ function HardwareStep({ door, trackOptions, hardwareOptions, operatorOptions, on
               hardware: { panels: true, tracks: false, springs: false, struts: false, hardwareKits: false, weatherStripping: false, bottomRetainer: true, shafts: false }
             })}
             className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-all ${
-              door.hardware.panels !== false && door.hardware.tracks === false && door.hardware.springs === false
+              (door.hardware || {}).panels !== false && (door.hardware || {}).tracks === false && (door.hardware || {}).springs === false
                 ? 'border-odc-500 bg-blue-50 text-odc-700'
                 : 'border-gray-300 text-gray-600 hover:border-gray-400'
             }`}
@@ -2881,7 +2927,7 @@ function HardwareStep({ door, trackOptions, hardwareOptions, operatorOptions, on
               hardware: { panels: false, tracks: true, springs: true, struts: true, hardwareKits: true, weatherStripping: true, bottomRetainer: true, shafts: true }
             })}
             className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-all ${
-              door.hardware.panels === false && door.hardware.tracks !== false && door.hardware.springs !== false
+              (door.hardware || {}).panels === false && (door.hardware || {}).tracks !== false && (door.hardware || {}).springs !== false
                 ? 'border-odc-500 bg-blue-50 text-odc-700'
                 : 'border-gray-300 text-gray-600 hover:border-gray-400'
             }`}
@@ -2895,9 +2941,9 @@ function HardwareStep({ door, trackOptions, hardwareOptions, operatorOptions, on
             <label key={option.id} className="flex items-start p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
               <input
                 type="checkbox"
-                checked={door.hardware[option.id] !== false}
+                checked={(door.hardware || {})[option.id] !== false}
                 onChange={(e) => onChange({
-                  hardware: { ...door.hardware, [option.id]: e.target.checked }
+                  hardware: { ...(door.hardware || {}), [option.id]: e.target.checked }
                 })}
                 className="h-4 w-4 mt-0.5 text-odc-600 focus:ring-odc-500 border-gray-300 rounded"
               />
@@ -2971,6 +3017,13 @@ function HardwareStep({ door, trackOptions, hardwareOptions, operatorOptions, on
         <label className="block text-sm font-medium text-gray-700 mb-2">
           Door Operator (Optional)
         </label>
+        {fitted?.door_weight && (
+          <p className="text-xs text-gray-500 mb-2">
+            Showing LiftMaster and Nice / Micanan operators that fit this {door.doorWidth}" × {door.doorHeight}" door
+            {fitted.door_weight ? ` (about ${Math.round(fitted.door_weight)} lb)` : ''}
+            {door.liftType && door.liftType !== 'standard' ? ` with ${door.liftType.replace('_', ' ')}` : ''}.
+          </p>
+        )}
         {isOverTenFeetTall && (
           <p className="text-xs text-amber-600 mb-2">Chain/belt rail operators are not available for doors over 10' tall.</p>
         )}
@@ -3138,7 +3191,7 @@ function HardwareStep({ door, trackOptions, hardwareOptions, operatorOptions, on
   )
 }
 
-function ReviewStep({ doors, config, quoteName, quoteDescription, poNumber, deliveryType, onNameChange, onDescriptionChange, onPoNumberChange, onDeliveryTypeChange, onSave, isSaving, errors, isBCLinked, isHomeBuilder, pricingData, pricingLoading, onGetPricing, onConfirmSubmit, onUpdateDoor, user }) {
+function ReviewStep({ doors, config, quoteName, quoteDescription, poNumber, deliveryType, onNameChange, onDescriptionChange, onPoNumberChange, onDeliveryTypeChange, onSave, isSaving, errors, isBCLinked, isHomeBuilder, pricingData, pricingLoading, onGetPricing, onConfirmSubmit, onUpdateDoor, user, savedQuoteId }) {
   const dimensionErrors = collectDoorsDimensionErrors(doors, config)
 
   function getSeriesName(doorType, seriesId) {
@@ -3412,7 +3465,7 @@ function ReviewStep({ doors, config, quoteName, quoteDescription, poNumber, deli
                 <div className="mt-3">
                   <span className="text-sm text-gray-500">Hardware: </span>
                   <span className="text-sm text-gray-700">
-                    {Object.entries(door.hardware)
+                    {Object.entries(door.hardware || {})
                       .filter(([_, v]) => v)
                       .map(([k]) => k.replace(/([A-Z])/g, ' $1').trim())
                       .join(', ')}
@@ -3423,6 +3476,10 @@ function ReviewStep({ doors, config, quoteName, quoteDescription, poNumber, deli
           </div>
         ))}
       </div>
+
+      {savedQuoteId && (
+        <InstallHandoffToggle sourceType="quote" sourceId={savedQuoteId} sourceNumber={quoteName} />
+      )}
 
       {/* Installation Estimates (Home Builders only) */}
       {isHomeBuilder && doors.length > 0 && (

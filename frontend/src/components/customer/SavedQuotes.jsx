@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { savedQuotesApi, bcQuotesApi, quoteHistoryApi } from '../../api/customerClient'
 import { useCustomerAuth } from '../../contexts/CustomerAuthContext'
 import QuotePricingDisplay from './QuotePricingDisplay'
+import InstallHandoffToggle from './InstallHandoffToggle'
 import { formatDate } from '../../utils/datetime'
 import { quoteCardSubtitle, quoteCardTitle } from '../../utils/quoteTitle'
 
@@ -61,6 +62,18 @@ function SavedQuotes() {
 
   const duplicateMutation = useMutation({
     mutationFn: (id) => savedQuotesApi.duplicate(id),
+    onSuccess: (response) => {
+      queryClient.invalidateQueries(['savedQuotes'])
+      const newId = response.data?.id
+      if (newId) navigate(`/saved-quotes/${newId}`)
+    },
+    onError: (err) => {
+      alert(`Failed to duplicate: ${err.response?.data?.detail || err.message}`)
+    }
+  })
+
+  const historyDuplicateMutation = useMutation({
+    mutationFn: (quoteId) => quoteHistoryApi.duplicate(quoteId),
     onSuccess: (response) => {
       queryClient.invalidateQueries(['savedQuotes'])
       const newId = response.data?.id
@@ -331,6 +344,13 @@ function SavedQuotes() {
                           </>
                         )}
                         <button
+                          onClick={() => historyDuplicateMutation.mutate(quote.bc_quote_id)}
+                          disabled={historyDuplicateMutation.isPending}
+                          className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
+                        >
+                          Reorder / Duplicate
+                        </button>
+                        <button
                           onClick={() => handleDownloadPdf(quote.bc_quote_id, quote.bc_quote_id, quote.number)}
                           disabled={downloadingPdf[quote.bc_quote_id]}
                           className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
@@ -349,6 +369,14 @@ function SavedQuotes() {
                         ))}
                       </ul>
                     )}
+                    <div className="mt-3">
+                      <InstallHandoffToggle
+                        compact
+                        sourceType="quote"
+                        sourceId={quote.bc_quote_id}
+                        sourceNumber={quote.number}
+                      />
+                    </div>
                   </li>
                 ))}
             </ul>

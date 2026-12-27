@@ -810,6 +810,13 @@ export const installReferralsAdminApi = {
     apiClient.patch(`/api/admin/install-referrals/${id}`, data),
 };
 
+export const installHandoffsAdminApi = {
+  list: (params = {}) =>
+    apiClient.get('/api/admin/install-handoffs', { params }),
+  update: (id, data) =>
+    apiClient.patch(`/api/admin/install-handoffs/${id}`, data),
+};
+
 // Business Metrics API
 export const metricsApi = {
   getExecutive: () =>

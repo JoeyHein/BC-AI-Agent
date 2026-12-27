@@ -1234,6 +1234,23 @@ class BusinessCentralClient:
         logger.info(f"Downloaded PDF for order {order_id} ({len(pdf_bytes)} bytes)")
         return pdf_bytes
 
+    def get_invoice_pdf(self, invoice_id: str, company_id: Optional[str] = None) -> bytes:
+        """Download the PDF for a posted sales invoice."""
+        cid = company_id or self.company_id
+        endpoint = f"companies({cid})/salesInvoices({invoice_id})/pdfDocument"
+        result = self._make_request("GET", endpoint)
+        doc = result.get("value", [result])[0] if result.get("value") else result
+        content_url = (
+            doc.get("content@odata.mediaReadLink")
+            or doc.get("pdfDocumentContent@odata.mediaReadLink")
+        )
+        if not content_url:
+            raise ValueError(f"No PDF mediaReadLink returned for invoice {invoice_id}")
+        pdf_bytes = self._fetch_raw_url(content_url)
+        if not pdf_bytes:
+            raise ValueError(f"Empty PDF content for invoice {invoice_id}")
+        return pdf_bytes
+
     # ==================== Vendors ====================
 
     def get_vendors(self, company_id: Optional[str] = None, top: int = 100) -> List[Dict[str, Any]]:

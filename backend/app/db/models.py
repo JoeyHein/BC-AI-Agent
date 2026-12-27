@@ -127,6 +127,7 @@ class User(Base):
     )
     projects = relationship("Project", back_populates="customer", cascade="all, delete-orphan")
     install_referrals = relationship("InstallReferral", back_populates="customer", cascade="all, delete-orphan")
+    install_handoffs = relationship("InstallHandoff", back_populates="customer", cascade="all, delete-orphan")
     approver = relationship("User", remote_side=[id], foreign_keys=[approved_by])
 
     def __repr__(self):
@@ -3802,4 +3803,34 @@ class QuoteRepriceRun(Base):
 
     def __repr__(self):
         return f"<QuoteRepriceRun({self.bc_quote_id} -> {self.accepted_quote_number})>"
+
+
+class InstallHandoff(Base):
+    """Internal request to hand a portal quote or order to Elevated Doors.
+
+    Creating a row never sends email. Staff review the queue and decide
+    whether to contact Elevated Doors.
+    """
+
+    __tablename__ = "install_handoffs"
+
+    id = Column(String(36), primary_key=True)
+    customer_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    bc_customer_id = Column(String(100), nullable=True, index=True)
+    source_type = Column(String(20), nullable=False, index=True)  # quote | order
+    source_id = Column(String(100), nullable=False, index=True)
+    source_number = Column(String(50), nullable=True)
+    site_address = Column(Text, nullable=True)
+    contact_name = Column(String(255), nullable=True)
+    contact_phone = Column(String(50), nullable=True)
+    notes = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default="new", index=True)
+    internal_notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, onupdate=datetime.utcnow)
+
+    customer = relationship("User", back_populates="install_handoffs")
+
+    def __repr__(self):
+        return f"<InstallHandoff(id={self.id}, source={self.source_type}:{self.source_id}, status={self.status})>"
 
