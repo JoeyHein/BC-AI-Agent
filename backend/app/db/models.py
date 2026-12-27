@@ -3720,6 +3720,42 @@ class CustomerOrderEvent(Base):
         return f"<CustomerOrderEvent({self.so_number} {self.stage})>"
 
 
+class CustomerDelayAlert(Base):
+    """Pending customer delay-alert draft for one sales order.
+
+    Created only when an Upwardor purchase order is still unshipped 35 days
+    after the acknowledgement or send/order date. Nothing on this row sends
+    mail. Approve & Send is an explicit staff click.
+    """
+
+    __tablename__ = "customer_delay_alerts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    so_number = Column(String(40), nullable=False, unique=True, index=True)
+    customer_name = Column(String(255), nullable=True)
+    customer_number = Column(String(40), nullable=True, index=True)
+    customer_email = Column(String(255), nullable=True)
+    po_number = Column(String(40), nullable=True)
+    upwardor_ack = Column(String(80), nullable=True)
+    clock_start = Column(Date, nullable=True)
+    days_waiting = Column(Integer, nullable=False, default=0)
+    days_past_threshold = Column(Integer, nullable=False, default=0)
+    board_status = Column(String(120), nullable=True)
+    stage = Column(String(60), nullable=True)
+    subject = Column(String(200), nullable=False)
+    body = Column(Text, nullable=False)
+    status = Column(String(20), nullable=False, default="pending", index=True)
+    snooze_until = Column(Date, nullable=True)
+    sent_at = Column(DateTime, nullable=True)
+    sent_by_user_id = Column(Integer, nullable=True)
+    last_error = Column(String(400), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<CustomerDelayAlert({self.so_number} {self.status})>"
+
+
 class CustomerQuoteHistory(Base):
     """Six-month mirror of a Business Central sales quote for the portal.
 

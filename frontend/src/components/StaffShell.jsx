@@ -23,6 +23,7 @@ const SECTIONS = [
     label: 'Operations',
     items: [
       { path: '/order-board', label: 'Order Board', icon: 'board' },
+      { path: '/delay-alerts', label: 'Delay Alerts', icon: 'mail' },
       { path: '/guardian-inventory', label: 'Guardian 3PL', icon: 'board' },
       { path: '/production', label: 'Order Tracker', icon: 'rows' },
       { path: '/install-referrals', label: 'Installs', icon: 'truck' },

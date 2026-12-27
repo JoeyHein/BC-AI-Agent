@@ -32,6 +32,7 @@ import { ResetPassword, SetupAccount } from './components/SetupAccount'
 import { showChat, showDashboard } from './utils/access'
 import ShopTvBoard from './components/ShopTvBoard'
 import OrderBoard from './components/OrderBoard'
+import DelayAlerts from './components/DelayAlerts'
 import GuardianInventory from './components/GuardianInventory'
 import GuardianInventoryTv from './components/GuardianInventoryTv'
 
@@ -219,6 +220,12 @@ function AppContent() {
           } />
 
           <Route path="/shop-tv" element={<ShopTvBoard />} />
+
+          <Route path="/delay-alerts" element={
+            <ProtectedRoute permission="sales_orders.view">
+              <DelayAlerts />
+            </ProtectedRoute>
+          } />
 
           <Route path="/order-board" element={
             sampleDesk ? <OrderBoard /> : (

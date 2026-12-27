@@ -810,6 +810,17 @@ def refresh_customer_order_status(
     if not _tables_ready(db):
         return {"updated": 0, "skipped": "tables_missing"}
 
+    delay_tables_ready = False
+    delay_directory = None
+    try:
+        delay_tables_ready = inspect(db.get_bind()).has_table("customer_delay_alerts")
+        if delay_tables_ready:
+            from app.services.customer_update_drafts import load_customer_directory
+            delay_directory = load_customer_directory(db)
+    except Exception:
+        delay_tables_ready = False
+        delay_directory = None
+
     now = now or datetime.utcnow()
     today = now.date()
     populate_customer_numbers(db)
@@ -869,12 +880,30 @@ def refresh_customer_order_status(
             db.delete(row)
 
     db.flush()
+    delay_alerts = {"created": 0, "emails_sent": 0}
+    try:
+        from app.services.delay_alert_service import sync_delay_alerts
+        if delay_tables_ready:
+            delay_alerts = sync_delay_alerts(
+                db,
+                today=today,
+                now=now,
+                skip_table_check=True,
+                directory=delay_directory,
+            )
+        else:
+            delay_alerts = {"created": 0, "skipped": "tables_missing", "emails_sent": 0}
+    except Exception as exc:
+        logger.warning("Delay-alert drafts were not refreshed: %s", exc)
+        delay_alerts = {"created": 0, "error": str(exc)[:300], "emails_sent": 0}
     return {
         "updated": updated,
         "delayed": delayed,
         "vendor_ready_confirmations": ready_from_confirmations,
         "vendor_ready_mail": ready_from_mail,
         "emails_sent": 0,
+        "delay_alerts": delay_alerts,
+        "routine_stage_emails": 0,
     }
 
 

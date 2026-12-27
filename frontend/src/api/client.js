@@ -1017,4 +1017,16 @@ export const opsDispatchApi = {
   rejectBcChange: (id) => apiClient.post(`/api/admin/ops-dispatch/bc-changes/${id}/reject`),
 };
 
+// Delay-only customer alerts. Scan and list never send mail.
+export const delayAlertsApi = {
+  list: (params = {}) => apiClient.get('/api/admin/delay-alerts', { params }),
+  scan: () => apiClient.post('/api/admin/delay-alerts/scan'),
+  update: (id, body) => apiClient.patch(`/api/admin/delay-alerts/${id}`, body),
+  approve: (id) => apiClient.post(`/api/admin/delay-alerts/${id}/approve`),
+  dismiss: (id) => apiClient.post(`/api/admin/delay-alerts/${id}/dismiss`),
+  snooze: (id, body = { days: 7 }) => apiClient.post(`/api/admin/delay-alerts/${id}/snooze`, body),
+  markSent: (id) => apiClient.post(`/api/admin/delay-alerts/${id}/mark-sent`),
+  retrigger: (id) => apiClient.post(`/api/admin/delay-alerts/${id}/retrigger`),
+};
+
 export default apiClient;

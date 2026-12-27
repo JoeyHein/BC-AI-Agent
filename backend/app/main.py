@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 
 # Import API routers
 from app.api import feedback, auth, email_connections, email_feedback, quotes, orders, analytics, door_configurator, spring_builder
-from app.api import customer_auth, customer_portal, admin_customers, admin_quotes, inventory, production, production_tasks
+from app.api import customer_auth, customer_portal, admin_customers, admin_quotes, delay_alerts, inventory, production, production_tasks
 from app.api import chat, quote_review, projects, install_referrals
 from app.api import settings as settings_api
 from app.api import catalog
@@ -313,6 +313,9 @@ app.include_router(bc_read.router)
 # Admin Quote Search router (global cross-customer quote lookup)
 logger.info(f"Including admin_quotes router: {admin_quotes.router.prefix}")
 app.include_router(admin_quotes.router)
+
+logger.info(f"Including delay alerts router: {delay_alerts.router.prefix}")
+app.include_router(delay_alerts.router)
 
 # Inventory Management router
 logger.info(f"Including inventory router: {inventory.router.prefix}")
