@@ -373,6 +373,9 @@ export default function OrderBoard() {
               </li>
             ))}
           </ul>
+          <Link to="/delay-alerts" className="mt-2 inline-block font-medium text-amber-950 underline">
+            Open delay alert drafts
+          </Link>
         </div>
       )}
       <Legend legend={board.legend} counts={board.colour_counts} />
