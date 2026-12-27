@@ -253,6 +253,13 @@ export const catalogApi = {
     customerApiClient.get('/api/customer/portal/catalog', { params }),
   search: (query, params = {}) =>
     customerApiClient.get('/api/customer/portal/catalog/search', { params: { q: query, ...params } }),
+  categories: () =>
+    customerApiClient.get('/api/customer/portal/catalog/categories'),
+  replacementPanelPackage: (itemNumber, quantity = 1) =>
+    customerApiClient.post('/api/customer/portal/catalog/replacement-panel-package', {
+      item_number: itemNumber,
+      quantity,
+    }),
 };
 
 // Spring Builder API (Customer)
