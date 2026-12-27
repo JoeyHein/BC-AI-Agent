@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { HashRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { CustomerAuthProvider, useCustomerAuth } from './contexts/CustomerAuthContext'
 
@@ -24,7 +24,6 @@ import PartsCart from './components/customer/PartsCart'
 import SectionFinder from './components/customer/SectionFinder'
 import ProjectManager from './components/customer/ProjectManager'
 import { CartProvider } from './contexts/CartContext'
-import { CUSTOMER_PARTS_FEATURES_ENABLED } from './config/featureFlags'
 
 // Create React Query client
 const queryClient = new QueryClient({
@@ -75,9 +74,6 @@ function NotFoundRoute() {
 }
 
 function CartRoute() {
-  if (!CUSTOMER_PARTS_FEATURES_ENABLED) {
-    return <Navigate to="/" replace />
-  }
   return (
     <AccountGatedRoute allowed={['dealer']}>
       <PartsCart />
@@ -86,9 +82,6 @@ function CartRoute() {
 }
 
 function StorefrontRoute({ children }) {
-  if (!CUSTOMER_PARTS_FEATURES_ENABLED) {
-    return <Navigate to="/" replace />
-  }
   return children
 }
 
@@ -175,7 +168,7 @@ function CustomerApp() {
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <Router>
+        <Router basename="/portal">
           <CustomerAuthProvider>
             <CartProvider>
               <CustomerAppContent />

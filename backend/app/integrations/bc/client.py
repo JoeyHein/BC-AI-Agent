@@ -8,8 +8,15 @@ from typing import Optional, Dict, List, Any
 import msal
 import requests
 from datetime import datetime, timedelta, date
+from requests.adapters import HTTPAdapter
 
 from app.config import settings
+
+# Connection-pool sizing for the shared BC Session. urllib3 defaults to 10;
+# quote generation fans out hundreds of OData calls, so keep a larger pool
+# and reuse TLS connections instead of handshaking per request.
+_BC_POOL_CONNECTIONS = 16
+_BC_POOL_MAXSIZE = 32
 
 logger = logging.getLogger(__name__)
 
@@ -54,12 +61,68 @@ PURCHASE_ORDER_RECEIVE_ACTION = "Microsoft.NAV.Receive"
 PURCHASE_ORDER_RECEIPT_LOOKUP_ACTION = "Microsoft.NAV.FindReceipt"
 
 
-class BCClientError(RuntimeError):
+class BCClientError(RuntimeError, requests.HTTPError):
     """A Business Central request failed. Callers must not treat this as an empty list."""
 
-    def __init__(self, message: str, *, status_code: Optional[int] = None):
-        self.status_code = status_code
-        super().__init__(message)
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: Optional[int] = None,
+        response: Optional[requests.Response] = None,
+    ):
+        self.status_code = status_code if status_code is not None else getattr(response, "status_code", None)
+        requests.HTTPError.__init__(self, message, response=response)
+
+
+class BCUnavailableError(BCClientError):
+    """BC is unreachable, throttling, or returning a transient server error."""
+
+
+class BCNotFoundError(BCClientError):
+    """The requested BC record does not exist."""
+
+
+class BCValidationError(BCClientError):
+    """BC rejected the request as invalid (dialog, 50005, 4xx validation)."""
+
+
+def map_bc_http_error(
+    response: requests.Response,
+    *,
+    url: str = "",
+    message: Optional[str] = None,
+) -> BCClientError:
+    """Turn an HTTP error response into a typed BC exception."""
+    status_code = response.status_code
+    bc_message = message if message is not None else _bc_error_message(response)
+    text = f"{status_code} {getattr(response, 'reason', '')} for url: {url} | BC: {bc_message}".strip()
+    lowered = (bc_message or "").lower()
+    if status_code == 404:
+        return BCNotFoundError(text, status_code=status_code, response=response)
+    if (
+        status_code in (400, 422)
+        or "dialogexception" in lowered
+        or "50005" in (bc_message or "")
+        or "dialogexception" in (response.text or "").lower()
+    ):
+        return BCValidationError(text, status_code=status_code, response=response)
+    if status_code in _TRANSIENT_STATUS_CODES or status_code >= 500 or status_code in (401, 403):
+        return BCUnavailableError(text, status_code=status_code, response=response)
+    return BCClientError(text, status_code=status_code, response=response)
+
+
+def build_bc_session() -> requests.Session:
+    """Shared Session with a urllib3 pool so BC calls reuse TLS connections."""
+    session = requests.Session()
+    adapter = HTTPAdapter(
+        pool_connections=_BC_POOL_CONNECTIONS,
+        pool_maxsize=_BC_POOL_MAXSIZE,
+        max_retries=0,
+    )
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
 
 
 class PurchaseOrderReleaseNotPublished(RuntimeError):
@@ -124,6 +187,7 @@ class BusinessCentralClient:
 
         self._token: Optional[str] = None
         self._token_expires_at: Optional[datetime] = None
+        self._session: Optional[requests.Session] = None
 
         # None = not yet probed, False = 404 (extension not deployed), True = OK
         self._picking_api_deployed: Optional[bool] = None
@@ -180,6 +244,15 @@ class BusinessCentralClient:
             logger.error(f"Failed to acquire BC token: {error} - {error_description}")
             raise Exception(f"Authentication failed: {error}")
 
+    @property
+    def _http(self) -> requests.Session:
+        """Pooled Session. Created lazily so tests that construct via ``__new__`` still work."""
+        session = getattr(self, "_session", None)
+        if session is None:
+            session = build_bc_session()
+            self._session = session
+        return session
+
     def _make_request(self, method: str, endpoint: str, max_retries: int = 2, **kwargs) -> Dict[str, Any]:
         """Make authenticated request to BC API.
 
@@ -201,7 +274,18 @@ class BusinessCentralClient:
 
             logger.debug(f"{method.upper()} {url} (attempt {attempt + 1}/{max_retries + 1})")
 
-            response = requests.request(method, url, headers=headers, **kwargs)
+            try:
+                response = self._http.request(method, url, headers=headers, **kwargs)
+            except requests.RequestException as exc:
+                if attempt < max_retries:
+                    logger.warning(
+                        f"Transient BC transport error on {method.upper()} {url} "
+                        f"(attempt {attempt + 1}/{max_retries + 1}), retrying in {backoff_seconds}s: {exc}"
+                    )
+                    time.sleep(backoff_seconds)
+                    backoff_seconds *= 2
+                    continue
+                raise BCUnavailableError(f"Business Central is busy — retry ({exc})") from exc
 
             if response.status_code >= 400:
                 logger.error(f"BC API error {response.status_code}: {response.text}")
@@ -212,10 +296,7 @@ class BusinessCentralClient:
                     bc_message = error_body.get("error", {}).get("message", "")
                 except Exception:
                     bc_message = response.text[:500] if response.text else ""
-                error = requests.HTTPError(
-                    f"{response.status_code} {response.reason} for url: {url} | BC: {bc_message}",
-                    response=response,
-                )
+                error = map_bc_http_error(response, url=url, message=bc_message)
                 if attempt < max_retries and _is_transient_bc_error(error):
                     logger.warning(
                         f"Transient BC error on {method.upper()} {url} "
@@ -236,11 +317,11 @@ class BusinessCentralClient:
 
         logger.debug(f"GET {url} (raw)")
 
-        response = requests.get(url, headers=headers)
+        response = self._http.get(url, headers=headers)
 
         if response.status_code >= 400:
             logger.error(f"BC API error {response.status_code}: {response.text}")
-            response.raise_for_status()
+            raise map_bc_http_error(response, url=url)
 
         return response.content
 
@@ -270,7 +351,7 @@ class BusinessCentralClient:
 
         while url:
             token = self._get_access_token()
-            resp = requests.get(url, headers={
+            resp = self._http.get(url, headers={
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
             })
@@ -333,7 +414,7 @@ class BusinessCentralClient:
 
         while url:
             token = self._get_access_token()
-            resp = requests.get(url, headers={
+            resp = self._http.get(url, headers={
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
             })
@@ -379,7 +460,7 @@ class BusinessCentralClient:
         try:
             token = self._get_access_token()
             while url:
-                resp = requests.get(
+                resp = self._http.get(
                     url,
                     headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                     timeout=30,
@@ -417,7 +498,7 @@ class BusinessCentralClient:
         )
         try:
             token = self._get_access_token()
-            resp = requests.get(
+            resp = self._http.get(
                 url,
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                 timeout=30,
@@ -458,7 +539,7 @@ class BusinessCentralClient:
             url = (f"{self.base_url}/companies({cid})/items"
                    f"?$top={page_size}&$skip={skip}{select_clause}")
             token = self._get_access_token()
-            resp = requests.get(
+            resp = self._http.get(
                 url,
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                 timeout=60,
@@ -635,7 +716,7 @@ class BusinessCentralClient:
         try:
             token = self._get_access_token()
             while url:
-                resp = requests.get(
+                resp = self._http.get(
                     url,
                     headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                     timeout=120,
@@ -732,7 +813,7 @@ class BusinessCentralClient:
         )
         try:
             token = self._get_access_token()
-            resp = requests.get(
+            resp = self._http.get(
                 url,
                 headers={
                     "Authorization": f"Bearer {token}",
@@ -828,7 +909,7 @@ class BusinessCentralClient:
         )
         try:
             token = self._get_access_token()
-            resp = requests.get(
+            resp = self._http.get(
                 url,
                 headers={
                     "Authorization": f"Bearer {token}",
@@ -1051,7 +1132,7 @@ class BusinessCentralClient:
         for attempt in range(max_retries + 1):
             token = self._get_access_token()
             headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-            get_resp = requests.get(url, headers=headers, timeout=30)
+            get_resp = self._http.get(url, headers=headers, timeout=30)
             if get_resp.status_code >= 400:
                 if attempt < max_retries and get_resp.status_code in _TRANSIENT_STATUS_CODES:
                     logger.warning(f"Transient error GETting {doc_number} line {line_no} for Output "
@@ -1069,7 +1150,7 @@ class BusinessCentralClient:
                 "Accept": "application/json",
                 "If-Match": etag,
             }
-            resp = requests.patch(url, json={"Output": output}, headers=patch_headers, timeout=30)
+            resp = self._http.patch(url, json={"Output": output}, headers=patch_headers, timeout=30)
             if resp.status_code < 300:
                 logger.info(f"Set Output={output} on {doc_number} line {line_no}")
                 return
@@ -1120,7 +1201,7 @@ class BusinessCentralClient:
         )
         try:
             token = self._get_access_token()
-            resp = requests.get(
+            resp = self._http.get(
                 url,
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                 timeout=30,
@@ -1453,7 +1534,7 @@ class BusinessCentralClient:
             f"?$filter=No eq '{safe_no}'&$top=5"
         )
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-        response = requests.get(list_url, headers=headers, timeout=60)
+        response = self._http.get(list_url, headers=headers, timeout=60)
         if response.status_code >= 400:
             raise requests.HTTPError(
                 f"{response.status_code} reading {entity} for {po_number}: {response.text[:500]}",
@@ -1482,7 +1563,7 @@ class BusinessCentralClient:
             "Accept": "application/json",
             "If-Match": row.get("@odata.etag") or "*",
         }
-        patched = requests.patch(
+        patched = self._http.patch(
             patch_url,
             json={field: vendor_order_no},
             headers=patch_headers,
@@ -1548,7 +1629,7 @@ class BusinessCentralClient:
             "Releasing purchase order %s via %s",
             po_id, PURCHASE_ORDER_RELEASE_ACTION,
         )
-        response = requests.post(url, headers=headers, timeout=120)
+        response = self._http.post(url, headers=headers, timeout=120)
         if response.status_code >= 400:
             message = _bc_error_message(response)
             if response.status_code == 404 or _release_action_missing(message):
@@ -1606,7 +1687,7 @@ class BusinessCentralClient:
             "Content-Type": "application/json",
         }
         logger.info("Purchase order %s action %s", po_id, action)
-        response = requests.post(url, headers=headers, json=payload, timeout=timeout)
+        response = self._http.post(url, headers=headers, json=payload, timeout=timeout)
         if response.status_code >= 400:
             message = _bc_error_message(response)
             if response.status_code == 404 or _release_action_missing(message):
@@ -1854,7 +1935,7 @@ class BusinessCentralClient:
                     raise RuntimeError(message)
                 break
             token = self._get_access_token()
-            resp = requests.get(
+            resp = self._http.get(
                 url,
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                 timeout=60,
@@ -1967,7 +2048,7 @@ class BusinessCentralClient:
                 pages += 1
                 if pages > 500:
                     break
-                resp = requests.get(
+                resp = self._http.get(
                     url,
                     headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                     timeout=60,
@@ -1994,7 +2075,7 @@ class BusinessCentralClient:
                 pages += 1
                 if pages > 500:
                     break
-                resp = requests.get(
+                resp = self._http.get(
                     url,
                     headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                     timeout=60,
@@ -2446,7 +2527,7 @@ class BusinessCentralClient:
             "Accept": "application/xml"
         }
 
-        response = requests.get(url, headers=headers)
+        response = self._http.get(url, headers=headers)
         response.raise_for_status()
         return response.text
 
@@ -2568,31 +2649,33 @@ class BusinessCentralClient:
 
         try:
             order = self.get_sales_order(order_id, cid)
-
-            # Verify customer ownership
-            if order.get("customerId") != bc_customer_id:
-                logger.warning(f"Customer {bc_customer_id} attempted to access order {order_id} belonging to another customer")
-                return None
-
-            # Get order lines
-            lines = self.get_order_lines(order_id, cid)
-            order["lines"] = lines
-
-            # Get related shipments by order number
-            order_number = order.get("number")
-            if order_number:
-                shipments = self.get_shipments_for_order(order_number, cid)
-                order["shipments"] = shipments
-
-                # Get related invoices
-                invoices = self.get_invoices_for_order(order_number, cid)
-                order["invoices"] = invoices
-
-            return order
-
-        except Exception as e:
-            logger.error(f"Error fetching customer order details: {e}")
+        except BCNotFoundError:
             return None
+        except BCClientError:
+            raise
+        except requests.HTTPError as exc:
+            raise map_bc_http_error(exc.response, url=str(getattr(exc, "request", "") or "")) from exc
+
+        # Verify customer ownership
+        if order.get("customerId") != bc_customer_id:
+            logger.warning(f"Customer {bc_customer_id} attempted to access order {order_id} belonging to another customer")
+            return None
+
+        # Get order lines
+        lines = self.get_order_lines(order_id, cid)
+        order["lines"] = lines
+
+        # Get related shipments by order number
+        order_number = order.get("number")
+        if order_number:
+            shipments = self.get_shipments_for_order(order_number, cid)
+            order["shipments"] = shipments
+
+            # Get related invoices
+            invoices = self.get_invoices_for_order(order_number, cid)
+            order["invoices"] = invoices
+
+        return order
 
     # ==================== Picking / Activity (custom API) ====================
     # Backed by AL API pages 70134-70140 in the Upwardor_BC_Repos extension
@@ -2628,7 +2711,7 @@ class BusinessCentralClient:
         out: List[Dict[str, Any]] = []
         while url:
             token = self._get_access_token()
-            resp = requests.get(
+            resp = self._http.get(
                 url,
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                 timeout=60,

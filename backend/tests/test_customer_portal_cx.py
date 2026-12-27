@@ -208,11 +208,13 @@ def test_documents_list_scopes_to_owner_and_hides_internal_fields():
     assert "unit cost" not in blob
     assert "margin" not in blob
     assert "upwardor" not in blob
-    try:
-        list_order_documents(db, _user(), "SO-009999")
-        assert False, "other customer order should 404"
-    except Exception as exc:
-        assert getattr(exc, "status_code", None) == 404
+    with patch("app.services.customer_order_lookup.bc_client") as bc:
+        bc.get_customer_order_details.return_value = None
+        try:
+            list_order_documents(db, _user(), "SO-009999")
+            assert False, "other customer order should 404"
+        except Exception as exc:
+            assert getattr(exc, "status_code", None) == 404
 
 
 def test_documents_download_and_bc_busy_retry():

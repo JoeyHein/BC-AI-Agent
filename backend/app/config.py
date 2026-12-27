@@ -77,7 +77,18 @@ class Settings(BaseSettings):
     # Customer Portal Notifications
     NOTIFICATION_SENDER_EMAIL: str = "noreply@opendc.ca"
     ADMIN_NOTIFICATION_EMAILS: str = "joey@opendc.ca"  # Comma-separated list
-    CUSTOMER_PORTAL_URL: str = "http://localhost:3001/customer.html"
+    CUSTOMER_PORTAL_URL: str = "http://localhost:3000/portal"
+
+    def customer_portal_href(self, path: str) -> str:
+        """Build a BrowserRouter customer-portal URL, accepting legacy /customer.html bases."""
+        base = (self.CUSTOMER_PORTAL_URL or "").rstrip("/")
+        if base.endswith("/customer.html"):
+            base = base[: -len("/customer.html")] + "/portal"
+        elif not base.endswith("/portal"):
+            base = f"{base}/portal"
+        if not path.startswith("/"):
+            path = f"/{path}"
+        return f"{base}{path}"
     ADMIN_PORTAL_URL: str = "http://localhost:3001"
 
     # Daily planning workbook (4 AM job)

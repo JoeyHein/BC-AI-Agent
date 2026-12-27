@@ -56,11 +56,22 @@ def test_resolve_does_not_rewrite_192_to_218():
 
 def test_spring_warning_is_a_comment_category():
     pattern = re.compile(r'part\.get\("category"\) in \(([^)]+)\)')
-    for name in ("door_configurator.py", "customer_portal.py"):
-        text = open(os.path.join(API, name), encoding="utf-8").read()
+    sources = {
+        "door_configurator.py": os.path.join(API, "door_configurator.py"),
+        "customer_portal.py": os.path.join(API, "customer_portal.py"),
+        "customer_quote_builder.py": os.path.join(os.path.dirname(API), "services", "customer_quote_builder.py"),
+    }
+    found_portal = False
+    for name, path in sources.items():
+        text = open(path, encoding="utf-8").read()
         groups = [group for group in pattern.findall(text) if "spring_comment" in group]
+        if name == "customer_portal.py" and not groups:
+            continue
         assert groups, name
         assert all("spring_warning" in group for group in groups), name
+        if name != "door_configurator.py":
+            found_portal = True
+    assert found_portal, "customer portal quote builder"
 
 
 def test_customer_quote_holds_the_missing_sku_unpriced():

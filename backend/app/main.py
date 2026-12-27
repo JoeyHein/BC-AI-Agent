@@ -3,9 +3,9 @@ BC AI Agent - Main FastAPI Application
 Phase 1: Email-based quote request parsing + Quote generation
 """
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 import logging
 from contextlib import asynccontextmanager
@@ -509,6 +509,31 @@ async def scheduler_status():
                 "error": str(e)
             }
         )
+
+
+def _customer_portal_index():
+    from pathlib import Path
+    dist = Path(__file__).resolve().parents[2] / "frontend" / "dist" / "customer.html"
+    if dist.exists():
+        return FileResponse(dist)
+    # Local Vite serves the SPA; keep a stable redirect so deep links still resolve.
+    return RedirectResponse(url="/portal", status_code=307)
+
+
+@app.get("/customer.html")
+async def customer_portal_legacy_html():
+    """Legacy HashRouter entry. The SPA rewrites #/… bookmarks onto /portal/…"""
+    return _customer_portal_index()
+
+
+@app.get("/portal")
+@app.get("/portal/{full_path:path}")
+async def customer_portal_spa(full_path: str = ""):
+    """SPA fallback so BrowserRouter deep links such as /portal/orders load."""
+    index = _customer_portal_index()
+    if isinstance(index, RedirectResponse):
+        raise HTTPException(status_code=404, detail="Customer portal frontend is not mounted on this API process")
+    return index
 
 
 # Error handlers

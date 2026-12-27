@@ -450,7 +450,7 @@ def forgot_password(
 
     # Send password reset email
     try:
-        reset_link = f"{settings.CUSTOMER_PORTAL_URL}#/reset-password/{reset_token}"
+        reset_link = settings.customer_portal_href(f"/reset-password/{reset_token}")
         notification_service.send_password_reset_email(
             customer_email=user.email,
             customer_name=user.name or "Customer",
