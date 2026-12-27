@@ -12,6 +12,8 @@ export default function PartsCart() {
   const [error, setError] = useState(null);
   const [linePricing, setLinePricing] = useState(null);
   const [orderResult, setOrderResult] = useState(null);
+  const [customerPo, setCustomerPo] = useState('');
+  const poReady = customerPo.trim() && !customerPo.trim().toUpperCase().startsWith('PORTAL-');
 
   async function handleGetQuote() {
     setLoading(true);
@@ -27,11 +29,11 @@ export default function PartsCart() {
   }
 
   async function handlePlaceOrder() {
-    if (!bcQuoteId) return;
+    if (!bcQuoteId || !poReady) return;
     setOrdering(true);
     setError(null);
     try {
-      const res = await cartApi.placeOrder(bcQuoteId);
+      const res = await cartApi.placeOrder(bcQuoteId, customerPo.trim());
       setOrderResult(res.data);
       clearCart();
     } catch (e) {
@@ -223,9 +225,19 @@ export default function PartsCart() {
           </div>
 
           {/* Place Order */}
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            PO or job tag
+          </label>
+          <input
+            type="text"
+            value={customerPo}
+            onChange={(e) => setCustomerPo(e.target.value)}
+            placeholder="PO 4471 or Smith garage"
+            className="w-full mb-3 px-3 py-2 border border-gray-300 rounded-md text-sm"
+          />
           <button
             onClick={handlePlaceOrder}
-            disabled={ordering}
+            disabled={ordering || !poReady}
             className="w-full py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 font-medium"
           >
             {ordering ? 'Placing Order...' : 'Place Order'}

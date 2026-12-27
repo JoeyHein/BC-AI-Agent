@@ -107,9 +107,11 @@ export const savedQuotesApi = {
   refreshPricing: (id) =>
     customerApiClient.post(`/api/customer/portal/saved-quotes/${id}/refresh-pricing`),
 
-  // Place order from a priced/submitted quote
-  placeOrder: (id) =>
-    customerApiClient.post(`/api/customer/portal/saved-quotes/${id}/place-order`),
+  // Place order from a priced/submitted quote. customer_po is required.
+  placeOrder: (id, customerPo) =>
+    customerApiClient.post(`/api/customer/portal/saved-quotes/${id}/place-order`, {
+      customer_po: customerPo,
+    }),
 
   // Generate framing shop drawing — returns PDF (or DXF) bytes
   framingDrawing: (id, { fmt = "pdf", doorIndex = 0 } = {}) =>
@@ -133,6 +135,23 @@ export const savedQuotesApi = {
       },
       { responseType: "blob" }
     ),
+};
+
+// Six-month BC quote history, live reprice, and PO-gated conversion
+export const quoteHistoryApi = {
+  getAll: (months = 6) =>
+    customerApiClient.get('/api/customer/portal/quotes/history', { params: { months } }),
+
+  reprice: (quoteId) =>
+    customerApiClient.post(`/api/customer/portal/quotes/history/${quoteId}/reprice`),
+
+  accept: (quoteId) =>
+    customerApiClient.post(`/api/customer/portal/quotes/history/${quoteId}/accept`),
+
+  convert: (quoteId, customerPo) =>
+    customerApiClient.post(`/api/customer/portal/quotes/${quoteId}/convert`, {
+      customer_po: customerPo,
+    }),
 };
 
 // BC Quotes API (Customer's BC quotes)
@@ -256,8 +275,11 @@ export const springBuilderApi = {
 export const cartApi = {
   createQuote: (items) =>
     customerApiClient.post('/api/customer/portal/cart/quote', { items }),
-  placeOrder: (bcQuoteId) =>
-    customerApiClient.post('/api/customer/portal/cart/place-order', { bc_quote_id: bcQuoteId }),
+  placeOrder: (bcQuoteId, customerPo) =>
+    customerApiClient.post('/api/customer/portal/cart/place-order', {
+      bc_quote_id: bcQuoteId,
+      customer_po: customerPo,
+    }),
 };
 
 export const sectionFinderApi = {

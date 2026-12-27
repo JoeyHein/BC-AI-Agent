@@ -1,18 +1,26 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { savedQuotesApi, bcQuotesApi } from '../../api/customerClient'
+import { savedQuotesApi, bcQuotesApi, quoteHistoryApi } from '../../api/customerClient'
 import { useCustomerAuth } from '../../contexts/CustomerAuthContext'
 import QuotePricingDisplay from './QuotePricingDisplay'
 import { formatDate } from '../../utils/datetime'
 import { quoteCardSubtitle, quoteCardTitle } from '../../utils/quoteTitle'
 
+function poIsReady(value) {
+  const text = (value || '').trim()
+  return Boolean(text) && !text.toUpperCase().startsWith('PORTAL-')
+}
+
 function SavedQuotes() {
   const navigate = useNavigate()
   const [searchInput, setSearchInput] = useState('')
-  const [search, setSearch] = useState('') // debounced
-  const [pricingState, setPricingState] = useState({}) // { [quoteId]: { loading, data, error } }
-  const [downloadingPdf, setDownloadingPdf] = useState({}) // { [quoteId]: boolean }
+  const [search, setSearch] = useState('')
+  const [pricingState, setPricingState] = useState({})
+  const [downloadingPdf, setDownloadingPdf] = useState({})
+  const [repriceState, setRepriceState] = useState(null)
+  const [orderTarget, setOrderTarget] = useState(null)
+  const [customerPo, setCustomerPo] = useState('')
   const { isBCLinked } = useCustomerAuth()
   const queryClient = useQueryClient()
 
@@ -27,6 +35,21 @@ function SavedQuotes() {
       const response = await savedQuotesApi.getAll(search ? { search } : {})
       return response.data
     }
+  })
+
+  const {
+    data: history,
+    isLoading: historyLoading,
+    error: historyError,
+    refetch: refetchHistory,
+  } = useQuery({
+    queryKey: ['quoteHistory'],
+    queryFn: async () => {
+      const response = await quoteHistoryApi.getAll(6)
+      return response.data
+    },
+    enabled: isBCLinked,
+    retry: false,
   })
 
   const deleteMutation = useMutation({
@@ -48,16 +71,32 @@ function SavedQuotes() {
     }
   })
 
-  const placeOrderMutation = useMutation({
-    mutationFn: (id) => savedQuotesApi.placeOrder(id),
+  const convertMutation = useMutation({
+    mutationFn: ({ quoteId, po }) => quoteHistoryApi.convert(quoteId, po),
     onSuccess: (response) => {
       queryClient.invalidateQueries(['savedQuotes'])
+      queryClient.invalidateQueries(['quoteHistory'])
       queryClient.invalidateQueries(['orders'])
       const data = response.data
-      alert(`Order placed successfully!\n\nOrder Number: ${data.bc_order_number}${data.total_amount ? `\nTotal: $${data.total_amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} CAD` : ''}${data.requested_delivery_date ? `\nEst. Delivery: ${data.requested_delivery_date}` : ''}`)
+      setOrderTarget(null)
+      setCustomerPo('')
+      alert(`Order placed successfully!\n\nOrder Number: ${data.bc_order_number}${data.total_amount ? `\nTotal: $${data.total_amount.toLocaleString('en-US', { minimumFractionDigits: 2 })} CAD` : ''}`)
     },
     onError: (err) => {
       alert(`Failed to place order: ${err.response?.data?.detail || err.message}`)
+    }
+  })
+
+  const acceptMutation = useMutation({
+    mutationFn: (quoteId) => quoteHistoryApi.accept(quoteId),
+    onSuccess: (response) => {
+      queryClient.invalidateQueries(['quoteHistory'])
+      const data = response.data
+      setRepriceState(null)
+      alert(`Updated quote created: ${data.bc_quote_number}\nValid until ${data.valid_until || data.due_date}`)
+    },
+    onError: (err) => {
+      alert(`Failed to create updated quote: ${err.response?.data?.detail || err.message}`)
     }
   })
 
@@ -73,7 +112,6 @@ function SavedQuotes() {
       return
     }
 
-    // Check if delivery type is set in config_data
     const quote = quotes?.find(q => q.id === id)
     if (quote && !quote.config_data?.deliveryType) {
       alert('Please edit this quote and select a delivery method (Delivery or Pickup) before requesting pricing.')
@@ -92,6 +130,7 @@ function SavedQuotes() {
         [id]: { loading: false, data: response.data, error: null }
       }))
       queryClient.invalidateQueries(['savedQuotes'])
+      queryClient.invalidateQueries(['quoteHistory'])
     } catch (error) {
       setPricingState(prev => ({
         ...prev,
@@ -100,9 +139,18 @@ function SavedQuotes() {
     }
   }
 
-  const handlePlaceOrder = (id, name) => {
-    if (window.confirm(`Place an order for "${name || 'this quote'}"?\n\nThis will convert the quote into a sales order in Business Central. This action cannot be undone.`)) {
-      placeOrderMutation.mutate(id)
+  const handleReprice = async (quote) => {
+    setRepriceState({ quote, loading: true, preview: null, error: null })
+    try {
+      const response = await quoteHistoryApi.reprice(quote.bc_quote_id || quote.id)
+      setRepriceState({ quote, loading: false, preview: response.data, error: null })
+    } catch (err) {
+      setRepriceState({
+        quote,
+        loading: false,
+        preview: null,
+        error: err.response?.data?.detail || 'Business Central is busy — retry',
+      })
     }
   }
 
@@ -145,11 +193,10 @@ function SavedQuotes() {
     }
   }
 
-  // All quotes shown together. A quote has no value on its own — only
-  // converted orders matter — so we no longer split into Drafts vs
-  // Submitted. Quotes drop off when they become orders (handled
-  // server-side via _has_sales_order_for_quote).
-  const filteredQuotes = quotes || []
+  const draftQuotes = (quotes || []).filter(q => !q.bc_quote_id)
+  const historyQuotes = history?.quotes || []
+  const historyBusy = historyError?.response?.status === 503
+    || (historyError && String(historyError.response?.data?.detail || historyError.message || '').includes('busy'))
 
   if (isLoading) {
     return (
@@ -169,12 +216,11 @@ function SavedQuotes() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">My Quotes</h1>
+          <h1 className="text-2xl font-bold text-gray-900">My quotes (6 months)</h1>
           <p className="mt-1 text-sm text-gray-500">
-            Configure doors, price them, and place an order when you're ready
+            Portal and staff quotes for your business from the last 6 months
           </p>
         </div>
         <Link
@@ -186,7 +232,6 @@ function SavedQuotes() {
         </Link>
       </div>
 
-      {/* Search */}
       <div className="relative max-w-md">
         <input
           type="text"
@@ -207,272 +252,285 @@ function SavedQuotes() {
         )}
       </div>
 
-      {/* Quotes list */}
-      {filteredQuotes.length === 0 ? (
-        <div className="text-center py-12 bg-white rounded-lg shadow">
-          <DocumentIcon className="mx-auto h-12 w-12 text-gray-400" />
-          <h3 className="mt-2 text-sm font-medium text-gray-900">No quotes</h3>
-          <p className="mt-1 text-sm text-gray-500">
-            {search
-              ? 'No quotes match that quote number or tag name.'
-              : 'Get started by creating a new quote.'}
-          </p>
-          {!search && (
-            <div className="mt-6">
-              <Link
-                to="new"
-                className="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-odc-600 hover:bg-odc-700"
-              >
-                <PlusIcon className="-ml-1 mr-2 h-5 w-5" />
-                New Quote
-              </Link>
+      {isBCLinked && historyBusy && (
+        <div className="bg-amber-50 border border-amber-200 rounded-md p-4 flex items-center justify-between">
+          <p className="text-amber-800 text-sm">Business Central is busy — retry</p>
+          <button
+            onClick={() => refetchHistory()}
+            className="px-3 py-1 text-sm font-medium rounded-md border border-amber-300 text-amber-900 bg-white hover:bg-amber-50"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {isBCLinked && historyError && !historyBusy && (
+        <div className="bg-red-50 p-4 rounded-md">
+          <p className="text-red-700">{historyError.response?.data?.detail || 'Failed to load quote history.'}</p>
+        </div>
+      )}
+
+      {isBCLinked && !historyBusy && (
+        <div className="bg-white shadow overflow-hidden sm:rounded-md">
+          <div className="px-4 py-3 border-b border-gray-200">
+            <h2 className="text-sm font-semibold text-gray-900">Business Central quotes</h2>
+          </div>
+          {historyLoading ? (
+            <div className="flex justify-center items-center h-24">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-odc-600"></div>
             </div>
+          ) : historyQuotes.length === 0 ? (
+            <div className="text-center py-10">
+              <p className="text-sm text-gray-500">No quotes from the last 6 months.</p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-gray-200">
+              {historyQuotes
+                .filter((quote) => {
+                  if (!search) return true
+                  const blob = `${quote.number || ''} ${quote.external_doc_no || ''}`.toLowerCase()
+                  return blob.includes(search.toLowerCase())
+                })
+                .map((quote) => (
+                  <li key={quote.bc_quote_id} className="px-4 py-4 sm:px-6">
+                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                      <div>
+                        <p className="text-sm font-medium text-odc-600">{quote.number}</p>
+                        <p className="mt-1 text-xs text-gray-500">
+                          {quote.source === 'portal' ? 'Portal quote' : 'Staff quote'}
+                          {quote.document_date ? ` · ${formatDate(quote.document_date)}` : ''}
+                          {quote.due_date ? ` · Valid until ${formatDate(quote.due_date)}` : ''}
+                        </p>
+                        {quote.external_doc_no && (
+                          <p className="mt-1 text-xs text-gray-500">PO / tag: {quote.external_doc_no}</p>
+                        )}
+                        <p className="mt-2 text-sm font-semibold text-gray-900">
+                          ${Number(quote.total || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} CAD
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                          quote.status === 'converted' ? 'bg-gray-200 text-gray-800' : 'bg-blue-100 text-blue-800'
+                        }`}>
+                          {quote.status === 'converted' ? `Ordered${quote.converted_so ? ` · ${quote.converted_so}` : ''}` : quote.status}
+                        </span>
+                        {quote.status !== 'converted' && (
+                          <>
+                            <button
+                              onClick={() => handleReprice(quote)}
+                              className="inline-flex items-center px-3 py-1 border border-blue-300 text-xs font-medium rounded-md text-odc-700 bg-white hover:bg-blue-50"
+                            >
+                              Reprice
+                            </button>
+                            <button
+                              onClick={() => { setOrderTarget(quote); setCustomerPo(quote.external_doc_no && !String(quote.external_doc_no).toUpperCase().startsWith('PORTAL-') ? quote.external_doc_no : '') }}
+                              className="inline-flex items-center px-3 py-1 border border-transparent text-xs font-medium rounded-md text-white bg-odc-600 hover:bg-odc-700"
+                            >
+                              Order
+                            </button>
+                          </>
+                        )}
+                        <button
+                          onClick={() => handleDownloadPdf(quote.bc_quote_id, quote.bc_quote_id, quote.number)}
+                          disabled={downloadingPdf[quote.bc_quote_id]}
+                          className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
+                        >
+                          {downloadingPdf[quote.bc_quote_id] ? 'Downloading...' : 'Download PDF'}
+                        </button>
+                      </div>
+                    </div>
+                    {quote.lines?.length > 0 && (
+                      <ul className="mt-3 space-y-1">
+                        {quote.lines.map((line, idx) => (
+                          <li key={idx} className="flex justify-between text-xs text-gray-600">
+                            <span>{line.description}</span>
+                            <span>${Number(line.line_total || 0).toFixed(2)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                ))}
+            </ul>
           )}
         </div>
-      ) : (
+      )}
+
+      {draftQuotes.length > 0 && (
         <div className="bg-white shadow overflow-hidden sm:rounded-md">
+          <div className="px-4 py-3 border-b border-gray-200">
+            <h2 className="text-sm font-semibold text-gray-900">Drafts</h2>
+          </div>
           <ul className="divide-y divide-gray-200">
-            {filteredQuotes.map((quote) => {
+            {draftQuotes.map((quote) => {
               const title = quoteCardTitle(quote)
               const subtitle = quoteCardSubtitle(quote)
               return (
-              <li key={quote.id}>
-                <div className="px-4 py-4 sm:px-6 hover:bg-gray-50">
-                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                    <div className="min-w-0 flex-1">
-                      <Link to={`${quote.id}`} className="block">
-                        <p className="text-sm font-medium text-odc-600 break-words hover:text-blue-800">
-                          {title}
-                        </p>
-                        {subtitle && (
-                          <p className="mt-1 text-sm text-gray-500 break-words">
-                            {subtitle}
+                <li key={quote.id}>
+                  <div className="px-4 py-4 sm:px-6 hover:bg-gray-50">
+                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                      <div className="min-w-0 flex-1">
+                        <Link to={`${quote.id}`} className="block">
+                          <p className="text-sm font-medium text-odc-600 break-words hover:text-blue-800">
+                            {title}
                           </p>
-                        )}
-                      </Link>
-                      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500">
-                        <span className="whitespace-nowrap">Created {formatDate(quote.created_at)}</span>
-                        {quote.updated_at && (
-                          <span className="whitespace-nowrap">Updated {formatDate(quote.updated_at)}</span>
-                        )}
-                        {quote.created_by_name && (
-                          <span>
-                            Built by <span className="font-medium text-gray-700">{quote.created_by_name}</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 lg:max-w-xl lg:justify-end">
-                      {quote.order_placed ? (
-                        /* Ordered — quote is locked */
-                        <div className="flex flex-wrap items-center gap-2 [&_a]:whitespace-nowrap [&_button]:whitespace-nowrap [&_span]:whitespace-nowrap">
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-200 text-gray-800">
-                            Ordered
-                            {quote.bc_quote_number && ` - ${quote.bc_quote_number}`}
-                          </span>
-                          {quote.bc_quote_id && (
-                            <>
-                              <button
-                                onClick={() => handleDownloadPdf(quote.id, quote.bc_quote_id, quote.bc_quote_number)}
-                                disabled={downloadingPdf[quote.id]}
-                                className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-                              >
-                                {downloadingPdf[quote.id] ? 'Downloading...' : 'Download PDF'}
-                              </button>
-                              <button
-                                onClick={() => handleDownloadFramingDrawing(quote.id, quote.bc_quote_number)}
-                                disabled={downloadingFraming[quote.id]}
-                                className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-                                title="Production shop drawing for the installer"
-                              >
-                                {downloadingFraming[quote.id] ? 'Generating...' : 'Drawing PDF'}
-                              </button>
-                            </>
+                          {subtitle && (
+                            <p className="mt-1 text-sm text-gray-500 break-words">{subtitle}</p>
                           )}
-                        </div>
-                      ) : quote.bc_quote_id ? (
-                        /* Priced — only "Place Order" actually advances the
-                           workflow. The old "Confirm & Submit" flag-flip
-                           and the separate Submitted state were removed
-                           because they did not change anything in BC. */
-                        <div className="flex flex-wrap items-center gap-2 [&_a]:whitespace-nowrap [&_button]:whitespace-nowrap [&_span]:whitespace-nowrap">
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-                            Priced
-                            {quote.bc_quote_number && ` - ${quote.bc_quote_number}`}
-                          </span>
-                          <Link
-                            to={`${quote.id}`}
-                            className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
-                          >
-                            Edit
-                          </Link>
-                          <button
-                            onClick={() => handlePlaceOrder(quote.id, title)}
-                            disabled={placeOrderMutation.isPending}
-                            className="inline-flex items-center px-3 py-1 border border-transparent text-xs font-medium rounded-md text-white bg-odc-600 hover:bg-odc-700 disabled:opacity-50"
-                          >
-                            {placeOrderMutation.isPending ? 'Placing...' : 'Place Order'}
-                          </button>
+                        </Link>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
+                          Draft
+                        </span>
+                        <Link
+                          to={`${quote.id}`}
+                          className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                        >
+                          Edit
+                        </Link>
+                        {isBCLinked && (
                           <button
                             onClick={() => handleGetPricing(quote.id)}
                             disabled={pricingState[quote.id]?.loading}
-                            className="inline-flex items-center px-3 py-1 border border-blue-300 text-xs font-medium rounded-md text-odc-700 bg-white hover:bg-blue-50 disabled:opacity-50"
+                            className="inline-flex items-center px-3 py-1 border border-transparent text-xs font-medium rounded-md text-white bg-green-600 hover:bg-green-700 disabled:opacity-50"
                           >
-                            Refresh Pricing
+                            {pricingState[quote.id]?.loading ? 'Getting Pricing...' : 'Get Pricing'}
                           </button>
-                          <button
-                            onClick={() => handleDownloadPdf(quote.id, quote.bc_quote_id, quote.bc_quote_number)}
-                            disabled={downloadingPdf[quote.id]}
-                            className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-                          >
-                            {downloadingPdf[quote.id] ? 'Downloading...' : 'Download PDF'}
-                          </button>
-                          <button
-                            onClick={() => duplicateMutation.mutate(quote.id)}
-                            disabled={duplicateMutation.isPending}
-                            className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-                            title="Make a copy as a fresh draft"
-                          >
-                            {duplicateMutation.isPending ? 'Copying...' : 'Save as New'}
-                          </button>
-                          <button
-                            onClick={() => handleDelete(quote.id, title)}
-                            disabled={deleteMutation.isPending}
-                            className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      ) : (
-                        /* Draft - no pricing yet */
-                        <div className="flex flex-wrap items-center gap-2 [&_a]:whitespace-nowrap [&_button]:whitespace-nowrap [&_span]:whitespace-nowrap">
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
-                            Draft
-                          </span>
-                          <Link
-                            to={`${quote.id}`}
-                            className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
-                          >
-                            Edit
-                          </Link>
-                          {isBCLinked && (
-                            <button
-                              onClick={() => handleGetPricing(quote.id)}
-                              disabled={pricingState[quote.id]?.loading}
-                              className="inline-flex items-center px-3 py-1 border border-transparent text-xs font-medium rounded-md text-white bg-green-600 hover:bg-green-700 disabled:opacity-50"
-                            >
-                              {pricingState[quote.id]?.loading ? 'Getting Pricing...' : 'Get Pricing'}
-                            </button>
-                          )}
-                          <button
-                            onClick={() => duplicateMutation.mutate(quote.id)}
-                            disabled={duplicateMutation.isPending}
-                            className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-                            title="Make a copy as a fresh draft"
-                          >
-                            {duplicateMutation.isPending ? 'Copying...' : 'Save as New'}
-                          </button>
-                          <button
-                            onClick={() => handleDelete(quote.id, title)}
-                            disabled={deleteMutation.isPending}
-                            className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      )}
+                        )}
+                        <button
+                          onClick={() => duplicateMutation.mutate(quote.id)}
+                          className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                        >
+                          Save as New
+                        </button>
+                        <button
+                          onClick={() => handleDelete(quote.id, title)}
+                          className="inline-flex items-center px-3 py-1 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </div>
+                    {pricingState[quote.id]?.data?.pricing && (
+                      <div className="mt-2">
+                        <QuotePricingDisplay
+                          pricing={pricingState[quote.id].data.pricing}
+                          linePricing={pricingState[quote.id].data.line_pricing}
+                          linesFailed={pricingState[quote.id].data.lines_failed}
+                          bcQuoteNumber={pricingState[quote.id].data.bc_quote_number}
+                          doorResults={pricingState[quote.id].data.door_results}
+                          freight={pricingState[quote.id].data.freight}
+                          compact={true}
+                        />
+                      </div>
+                    )}
                   </div>
-
-                  {/* Config preview */}
-                  {quote.config_data && (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {/* Delivery type badge */}
-                      {quote.config_data.deliveryType && (
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${
-                          quote.config_data.deliveryType === 'pickup'
-                            ? 'bg-green-100 text-green-800'
-                            : 'bg-orange-100 text-orange-800'
-                        }`}>
-                          {quote.config_data.deliveryType === 'pickup' ? 'Pickup' : 'Delivery'}
-                        </span>
-                      )}
-                      {!quote.config_data.deliveryType && !quote.is_submitted && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800">
-                          No delivery method set
-                        </span>
-                      )}
-                      {/* New multi-door format */}
-                      {quote.config_data.doors ? (
-                        <>
-                          <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800">
-                            {quote.config_data.doors.length} door{quote.config_data.doors.length > 1 ? 's' : ''}
-                          </span>
-                          {quote.config_data.doors[0]?.doorSeries && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
-                              {quote.config_data.doors[0].doorSeries}
-                            </span>
-                          )}
-                          {quote.config_data.doors[0]?.doorWidth && quote.config_data.doors[0]?.doorHeight && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
-                              {Math.floor(quote.config_data.doors[0].doorWidth / 12)}' x {Math.floor(quote.config_data.doors[0].doorHeight / 12)}'
-                            </span>
-                          )}
-                          {quote.config_data.doors[0]?.panelColor && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
-                              {quote.config_data.doors[0].panelColor}
-                            </span>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          {/* Legacy single door format */}
-                          {quote.config_data.door_type && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
-                              {quote.config_data.door_type}
-                            </span>
-                          )}
-                          {quote.config_data.width && quote.config_data.height && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
-                              {quote.config_data.width}" x {quote.config_data.height}"
-                            </span>
-                          )}
-                          {quote.config_data.color && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
-                              {quote.config_data.color}
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Pricing display (from get-pricing action) */}
-                  {pricingState[quote.id]?.data?.pricing && (
-                    <div className="mt-2">
-                      <QuotePricingDisplay
-                        pricing={pricingState[quote.id].data.pricing}
-                        linePricing={pricingState[quote.id].data.line_pricing}
-                        linesFailed={pricingState[quote.id].data.lines_failed}
-                        bcQuoteNumber={pricingState[quote.id].data.bc_quote_number}
-                        doorResults={pricingState[quote.id].data.door_results}
-                        freight={pricingState[quote.id].data.freight}
-                        compact={true}
-                      />
-                    </div>
-                  )}
-
-                  {/* Pricing error */}
-                  {pricingState[quote.id]?.error && (
-                    <div className="mt-2 bg-red-50 border border-red-200 rounded p-2">
-                      <p className="text-xs text-red-700">{pricingState[quote.id].error}</p>
-                    </div>
-                  )}
-                </div>
-              </li>
+                </li>
               )
             })}
           </ul>
+        </div>
+      )}
+
+      {repriceState && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-[80]">
+          <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6">
+            <h3 className="text-lg font-semibold text-gray-900">
+              Reprice {repriceState.quote?.number}
+            </h3>
+            <p className="mt-1 text-sm text-gray-500">
+              Preview only. Accepting creates a new quote and leaves this one unchanged.
+            </p>
+            {repriceState.loading && <p className="mt-4 text-sm text-gray-600">Checking current pricing…</p>}
+            {repriceState.error && <p className="mt-4 text-sm text-red-700">{repriceState.error}</p>}
+            {repriceState.preview && (
+              <>
+                <table className="mt-4 w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-gray-500">
+                      <th className="py-2">Item</th>
+                      <th className="py-2 text-right">Current</th>
+                      <th className="py-2 text-right">Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(repriceState.preview.lines || []).map((line, idx) => (
+                      <tr key={idx} className="border-t border-gray-100">
+                        <td className="py-2 pr-2">{line.description}</td>
+                        <td className="py-2 text-right">${Number(line.old_total || 0).toFixed(2)}</td>
+                        <td className="py-2 text-right">${Number(line.new_total || 0).toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="mt-4 space-y-1 text-sm">
+                  <div className="flex justify-between text-gray-600">
+                    <span>Current total</span>
+                    <span>${Number(repriceState.preview.old_total || 0).toFixed(2)} CAD</span>
+                  </div>
+                  <div className="flex justify-between font-semibold">
+                    <span>New total</span>
+                    <span>${Number(repriceState.preview.new_total || 0).toFixed(2)} CAD</span>
+                  </div>
+                </div>
+                {repriceState.preview.past_due && (
+                  <p className="mt-2 text-xs text-gray-500">
+                    This quote is past its original due date. The updated quote will be valid for 30 days.
+                  </p>
+                )}
+              </>
+            )}
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                onClick={() => setRepriceState(null)}
+                className="px-3 py-2 text-sm rounded-md border border-gray-300"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => acceptMutation.mutate(repriceState.quote.bc_quote_id)}
+                disabled={!repriceState.preview || acceptMutation.isPending}
+                className="px-3 py-2 text-sm rounded-md text-white bg-odc-600 hover:bg-odc-700 disabled:opacity-50"
+              >
+                {acceptMutation.isPending ? 'Creating…' : 'Accept & Create Updated Quote'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {orderTarget && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-[80]">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
+            <h3 className="text-lg font-semibold text-gray-900">Order {orderTarget.number}</h3>
+            <p className="mt-1 text-sm text-gray-500">
+              Enter a PO or job tag before converting this quote.
+            </p>
+            <input
+              type="text"
+              value={customerPo}
+              onChange={(e) => setCustomerPo(e.target.value)}
+              placeholder="PO 4471 or Smith garage"
+              className="mt-4 w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
+            />
+            <p className="mt-2 text-xs text-gray-500">Examples: PO 4471 or Smith garage</p>
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                onClick={() => { setOrderTarget(null); setCustomerPo('') }}
+                className="px-3 py-2 text-sm rounded-md border border-gray-300"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => convertMutation.mutate({ quoteId: orderTarget.bc_quote_id, po: customerPo.trim() })}
+                disabled={!poIsReady(customerPo) || convertMutation.isPending}
+                className="px-3 py-2 text-sm rounded-md text-white bg-odc-600 hover:bg-odc-700 disabled:opacity-50"
+              >
+                {convertMutation.isPending ? 'Placing…' : 'Place Order'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -483,14 +541,6 @@ function PlusIcon({ className }) {
   return (
     <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-    </svg>
-  )
-}
-
-function DocumentIcon({ className }) {
-  return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
     </svg>
   )
 }

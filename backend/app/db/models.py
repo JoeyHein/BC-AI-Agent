@@ -3718,3 +3718,52 @@ class CustomerOrderEvent(Base):
 
     def __repr__(self):
         return f"<CustomerOrderEvent({self.so_number} {self.stage})>"
+
+
+class CustomerQuoteHistory(Base):
+    """Six-month mirror of a Business Central sales quote for the portal.
+
+    ``source`` is ``portal`` when the quote was created from a saved
+    customer configuration, otherwise ``staff``. ``lines_json`` stores
+    customer-safe line snapshots used for reprice diffs. Cost and margin
+    never belong in this column.
+    """
+
+    __tablename__ = "customer_quote_history"
+
+    bc_quote_id = Column(String(100), primary_key=True)
+    number = Column(String(50), nullable=True, index=True)
+    bc_customer_id = Column(String(100), nullable=True, index=True)
+    customer_number = Column(String(40), nullable=True, index=True)
+    document_date = Column(Date, nullable=True)
+    due_date = Column(Date, nullable=True)
+    status = Column(String(30), nullable=False, default="open")
+    total = Column(Numeric(12, 2), nullable=True)
+    external_doc_no = Column(String(80), nullable=True)
+    converted_so = Column(String(40), nullable=True)
+    source = Column(String(20), nullable=False, default="staff")
+    lines_json = Column(JSON, nullable=True)
+    synced_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<CustomerQuoteHistory({self.number} {self.status})>"
+
+
+class QuoteRepriceRun(Base):
+    """One live reprice. Accepting writes a new BC quote and leaves the original."""
+
+    __tablename__ = "quote_reprice_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    bc_quote_id = Column(String(100), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    old_total = Column(Numeric(12, 2), nullable=True)
+    new_total = Column(Numeric(12, 2), nullable=True)
+    diff_json = Column(JSON, nullable=True)
+    accepted_quote_id = Column(String(100), nullable=True)
+    accepted_quote_number = Column(String(50), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    def __repr__(self):
+        return f"<QuoteRepriceRun({self.bc_quote_id} -> {self.accepted_quote_number})>"
+
