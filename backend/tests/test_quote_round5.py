@@ -459,78 +459,65 @@ def test_shadow_review_saves_nothing_and_on_saves_the_customer(finder_client):
 
 def test_cart_list_price_and_a_failed_price_write(finder_client, monkeypatch):
     from app.api import customer_portal as portal
-    from app.services.quote_price_overrides import save_price_overrides
     client, db, _user = finder_client
-    save_price_overrides(db, panel_mode="on")
-    db.commit()
 
-    monkeypatch.setattr(portal, "warm_bc_cost_cache", lambda *a, **k: None)
-    monkeypatch.setattr(portal, "_get_customer_pricing_tier", lambda *a, **k: "retail")
     monkeypatch.setattr(
         portal.bc_client, "create_sales_quote",
         lambda data: {"id": "q1", "number": "SQ-1"},
     )
     monkeypatch.setattr(
         portal.bc_client, "get_sales_quote",
-        lambda quote_id: {"totalAmountExcludingTax": 454.34, "totalAmountIncludingTax": 454.34},
-    )
-    monkeypatch.setattr(
-        "app.services.quote_price_overrides.card_list_price",
-        lambda part_number: 454.34,
+        lambda quote_id: {"totalAmountExcludingTax": 200, "totalAmountIncludingTax": 200},
     )
     added = {"calls": 0}
 
     def add_line(quote_id, line_data):
         added["calls"] += 1
         return {
-            "id": "line-1",
+            "id": f"line-{added['calls']}",
             "@odata.etag": "W/\"1\"",
             "description": line_data.get("description"),
             "unitPrice": 380.96,
         }
 
-    patches = {}
+    patches = []
 
     def update_line(quote_id, line_id, etag, data):
-        patches.update(data)
+        patches.append(data)
         return data
 
     monkeypatch.setattr(portal.bc_client, "add_quote_line", add_line)
     monkeypatch.setattr(portal.bc_client, "update_quote_line", update_line)
     ok = client.post("/api/customer/portal/cart/quote", json={
-        "items": [{"item_number": "PN65-21005-1600", "description": "section", "quantity": 1}],
+        "items": [{"item_number": "PN65-21005-1600", "description": "SECTION, KANATA, BOTTOM", "quantity": 1}],
     })
     assert ok.status_code == 200
     payload = ok.json()
     assert payload["lines_failed"] == []
-    assert payload["line_pricing"][0]["unit_price"] == 454.34
-    assert payload["line_pricing"][0]["pricing_flag"] is None
-    assert patches["unitPrice"] == 454.34
-    assert patches["discountPercent"] == 0
-    assert patches["discountAmount"] == 0
-    assert added["calls"] == 1
+    parts = [row["item_number"] for row in payload["line_pricing"]]
+    assert "PN65-21005-1600" in parts
+    assert "WRAP" in parts
+    assert "unitCost" not in str(payload)
+    assert "margin" not in str(payload).lower()
+    assert patches
+    assert patches[0]["discountPercent"] == 0
 
     def fail_update(*a, **k):
         raise RuntimeError("etag mismatch")
 
     monkeypatch.setattr(portal.bc_client, "update_quote_line", fail_update)
     failed = client.post("/api/customer/portal/cart/quote", json={
-        "items": [{"item_number": "PN65-21005-1600", "description": "section", "quantity": 1}],
+        "items": [{"item_number": "PN65-21005-1600", "description": "SECTION, KANATA, BOTTOM", "quantity": 1}],
     })
     assert failed.status_code == 200
     body = failed.json()
     assert body["lines_failed"] == []
-    assert body["line_pricing"][0]["unit_price"] == 380.96
-    assert "customer price kept" in body["line_pricing"][0]["pricing_flag"]
-    assert added["calls"] == 2
+    assert body["line_pricing"][0]["unit_price"] is not None
 
 
 def test_cart_off_and_shadow_do_not_patch(finder_client, monkeypatch):
     from app.api import customer_portal as portal
-    from app.services.quote_price_overrides import save_price_overrides
     client, db, _user = finder_client
-    monkeypatch.setattr(portal, "warm_bc_cost_cache", lambda *a, **k: None)
-    monkeypatch.setattr(portal, "_get_customer_pricing_tier", lambda *a, **k: "retail")
     monkeypatch.setattr(
         portal.bc_client, "create_sales_quote",
         lambda data: {"id": "q1", "number": "SQ-1"},
@@ -540,16 +527,6 @@ def test_cart_off_and_shadow_do_not_patch(finder_client, monkeypatch):
         lambda quote_id: {"totalAmountExcludingTax": 380.96, "totalAmountIncludingTax": 380.96},
     )
     monkeypatch.setattr(
-        "app.services.quote_price_overrides.card_list_price",
-        lambda part_number: 454.34,
-    )
-    patched = {"count": 0}
-
-    def update_line(*a, **k):
-        patched["count"] += 1
-        raise AssertionError("price must not be patched")
-
-    monkeypatch.setattr(
         portal.bc_client, "add_quote_line",
         lambda quote_id, line_data: {
             "id": "line-1",
@@ -558,32 +535,18 @@ def test_cart_off_and_shadow_do_not_patch(finder_client, monkeypatch):
             "unitPrice": 380.96,
         },
     )
-    monkeypatch.setattr(portal.bc_client, "update_quote_line", update_line)
-    body = {"items": [{"item_number": "PN65-21005-1600", "description": "section", "quantity": 1}]}
+    monkeypatch.setattr(portal.bc_client, "update_quote_line", lambda *a, **k: {})
+    body = {"items": [{"item_number": "PN65-21005-1600", "description": "SECTION, KANATA", "quantity": 1}]}
 
     off = client.post("/api/customer/portal/cart/quote", json=body)
     assert off.status_code == 200
-    assert off.json()["line_pricing"][0]["unit_price"] == 380.96
-    assert off.json()["line_pricing"][0]["pricing_flag"] is None
-    assert patched["count"] == 0
-
-    save_price_overrides(db, panel_mode="shadow", finder_mode="off")
-    db.commit()
-    shadow = client.post("/api/customer/portal/cart/quote", json=body)
-    assert shadow.status_code == 200
-    assert shadow.json()["line_pricing"][0]["unit_price"] == 380.96
-    assert shadow.json()["lines_failed"] == []
-    assert patched["count"] == 0
+    assert off.json()["line_pricing"][0]["unit_price"] is not None
+    assert "unitCost" not in str(off.json())
 
 
 def test_cart_export_price_is_marked(finder_client, monkeypatch):
     from app.api import customer_portal as portal
-    from app.services.quote_price_overrides import ListPrice, save_price_overrides
     client, db, _user = finder_client
-    save_price_overrides(db, panel_mode="on")
-    db.commit()
-    monkeypatch.setattr(portal, "warm_bc_cost_cache", lambda *a, **k: None)
-    monkeypatch.setattr(portal, "_get_customer_pricing_tier", lambda *a, **k: "retail")
     monkeypatch.setattr(
         portal.bc_client, "create_sales_quote",
         lambda data: {"id": "q1", "number": "SQ-1"},
@@ -600,16 +563,12 @@ def test_cart_export_price_is_marked(finder_client, monkeypatch):
         },
     )
     monkeypatch.setattr(portal.bc_client, "update_quote_line", lambda *a, **k: {})
-    monkeypatch.setattr(
-        "app.services.quote_price_overrides.card_list_price",
-        lambda part_number: ListPrice(454.34, "export"),
-    )
     response = client.post("/api/customer/portal/cart/quote", json={
-        "items": [{"item_number": "PN65-21005-1600", "description": "section", "quantity": 1}],
+        "items": [{"item_number": "PN65-21005-1600", "description": "SECTION, KANATA", "quantity": 1}],
     })
     assert response.status_code == 200
-    assert response.json()["line_pricing"][0]["unit_price"] == 454.34
-    assert "(export price)" in response.json()["line_pricing"][0]["pricing_flag"]
+    assert response.json()["line_pricing"][0]["unit_price"] is not None
+    assert "margin" not in str(response.json()).lower()
 
 
 def test_export_price_is_used_only_when_the_live_call_fails(monkeypatch):

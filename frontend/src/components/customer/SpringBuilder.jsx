@@ -175,8 +175,9 @@ export default function SpringBuilder() {
     drum_model: '',
     high_lift_inches: 0,
     spring_qty: 2,
-    target_cycles: 15000,
+    target_cycles: 10000,
     coil_diameter: 2.0,
+    include_cones: true,
   });
   const [availableDrums, setAvailableDrums] = useState([]);
 
@@ -236,6 +237,8 @@ export default function SpringBuilder() {
         assembly: value,
         spring_qty: value === 'single' ? 1 : 2,
       }));
+    } else if (name === 'include_cones') {
+      setCalcForm(prev => ({ ...prev, include_cones: e.target.checked }));
     } else {
       setCalcForm(prev => ({ ...prev, [name]: value }));
     }
@@ -307,6 +310,7 @@ export default function SpringBuilder() {
         assembly: calcForm.assembly,
         drum_model: calcForm.drum_model,
         high_lift_inches: calcForm.lift_type === 'high_lift' ? parseInt(calcForm.high_lift_inches) || 0 : 0,
+        include_cones: calcForm.include_cones !== false,
       });
       setResult(res.data);
       if (!res.data.success) {
@@ -364,26 +368,34 @@ export default function SpringBuilder() {
 
   const handleAddToCart = useCallback(() => {
     const cartItems = [];
-    const springLen = result?.calculation?.length || result?.specs?.length || parseFloat(directForm.spring_length) || 1;
+    const springLen = Math.ceil(result?.calculation?.length || result?.specs?.length || parseFloat(directForm.spring_length) || 1);
     for (const side of ['lh', 'rh']) {
       if (!selectedSprings[side]) continue;
       const spring = result?.springs?.[side];
       if (!spring?.part_number || !spring.matched) continue;
+      const packageId = `spring-${result?.calculation?.wire_diameter || result?.specs?.wire_diameter || 'set'}`;
+      const withCones = calcForm.include_cones !== false;
       cartItems.push({
         item_number: spring.part_number,
         description: spring.description || `${side.toUpperCase()} Spring`,
         quantity: springLen,
-        unit_price_estimate: spring.price || null,
+        unit_price_estimate: spring.unit_price || spring.price || null,
         source: 'spring-builder',
+        package_kind: 'spring_assembly',
+        package_title: withCones ? 'Complete spring assembly' : 'Spring assembly',
+        package_id: packageId,
       });
       const cone = result?.cone_sets?.[side];
-      if (cone?.part_number) {
+      if (withCones && cone?.part_number) {
         cartItems.push({
           item_number: cone.part_number,
           description: cone.description || `${side.toUpperCase()} Cone Set`,
           quantity: 1,
-          unit_price_estimate: null,
+          unit_price_estimate: cone.unit_price || cone.price || null,
           source: 'spring-builder',
+          package_kind: 'spring_assembly',
+          package_title: 'Complete spring assembly',
+          package_id: packageId,
         });
       }
     }
@@ -392,7 +404,7 @@ export default function SpringBuilder() {
       setCartAdded(true);
       setTimeout(() => setCartAdded(false), 3000);
     }
-  }, [result, selectedSprings, directForm.spring_length, addItems]);
+  }, [result, selectedSprings, directForm.spring_length, addItems, calcForm.include_cones]);
 
   function handleClear() {
     setResult(null);
@@ -411,7 +423,8 @@ export default function SpringBuilder() {
   const calc = result?.calculation;
   const specs = result?.specs;
   const hasResult = result?.success;
-  const springLen = calc?.length || result?.replacement?.length || specs?.length || parseFloat(directForm.spring_length) || null;
+  const rawSpringLen = calc?.length || result?.replacement?.length || specs?.length || parseFloat(directForm.spring_length) || null;
+  const springLen = rawSpringLen ? Math.ceil(rawSpringLen) : null;
   const canAddToCart = hasResult && (
     (selectedSprings.lh && result?.springs?.lh?.matched) ||
     (selectedSprings.rh && result?.springs?.rh?.matched)
@@ -521,6 +534,17 @@ export default function SpringBuilder() {
                     <span>1</span><span>2</span><span>4</span><span>6</span><span>8</span>
                   </div>
                 </FieldGroup>
+
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    name="include_cones"
+                    checked={calcForm.include_cones !== false}
+                    onChange={handleCalcChange}
+                    className="h-4 w-4 text-blue-600 rounded"
+                  />
+                  Complete springs with cones
+                </label>
 
                 {calcForm.lift_type === 'high_lift' && (
                   <FieldGroup label="High-Lift (inches)">
@@ -639,7 +663,7 @@ export default function SpringBuilder() {
                             </div>
                             <div className="font-mono text-gray-500">
                               IPPT {opt.ippt ?? '—'} · {opt.turns} turns · {opt.estimated_cycles ? `~${Number(opt.estimated_cycles).toLocaleString()}` : (opt.cycles || 0).toLocaleString()} cycles · {opt.wire_lb} lb
-                              {opt.portal_price != null ? ` · $${Number(opt.portal_price).toFixed(2)}` : ' · unpriced'}
+                              {opt.portal_price != null ? ` · $${Number(opt.portal_price).toFixed(2)}` : ''}
                             </div>
                           </div>
                         ))}
@@ -1036,7 +1060,7 @@ export default function SpringBuilder() {
               </h3>
               <p className={`text-sm mt-1 ${result.shaft_fitment.fits ? 'text-green-700' : 'text-red-700'}`}>
                 Required: {result.shaft_fitment.required_width}" / Available: {result.shaft_fitment.door_width}"
-                {' '}({result.shaft_fitment.margin > 0 ? '+' : ''}{result.shaft_fitment.margin}" margin)
+                {' '}({result.shaft_fitment.margin > 0 ? '+' : ''}{result.shaft_fitment.margin}" clearance)
               </p>
               <details className="mt-2">
                 <summary className={`text-xs cursor-pointer ${result.shaft_fitment.fits ? 'text-green-600' : 'text-red-600'}`}>
@@ -1077,8 +1101,26 @@ export default function SpringBuilder() {
             </div>
           </Panel>
 
+          {result.packages?.length > 0 && (
+            <Panel title="Package subtotals">
+              <div className="space-y-2">
+                {result.packages.map((pkg) => (
+                  <div key={pkg.side} className="flex items-center justify-between text-sm">
+                    <span className="text-gray-700">{pkg.title}</span>
+                    <span className="font-mono font-semibold">${Number(pkg.package_subtotal || 0).toFixed(2)}</span>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between text-sm font-semibold border-t pt-2">
+                  <span>Assembly total</span>
+                  <span className="font-mono">${Number(result.package_subtotal || 0).toFixed(2)}</span>
+                </div>
+                <p className="text-xs text-gray-500">{result.freight_note || 'Freight extra'}</p>
+              </div>
+            </Panel>
+          )}
+
           {/* Cone Sets */}
-          {result.cone_sets && (selectedSprings.lh || selectedSprings.rh) && (
+          {calcForm.include_cones !== false && result.cone_sets && (selectedSprings.lh || selectedSprings.rh) && (
             <Panel title="Winder / Stationary Cone Sets">
               <div className="space-y-2">
                 {['lh', 'rh'].map(side => {
@@ -1127,9 +1169,13 @@ export default function SpringBuilder() {
                     Added to Cart!
                   </span>
                 ) : (
-                  selectedSprings.lh && selectedSprings.rh
-                    ? 'Add Spring Set + Cones to Cart'
-                    : `Add ${selectedSprings.lh ? 'LH' : 'RH'} Spring + Cones to Cart`
+                  calcForm.include_cones !== false
+                    ? (selectedSprings.lh && selectedSprings.rh
+                      ? 'Add complete springs with cones to Cart'
+                      : `Add ${selectedSprings.lh ? 'LH' : 'RH'} complete spring with cones to Cart`)
+                    : (selectedSprings.lh && selectedSprings.rh
+                      ? 'Add Spring Set to Cart'
+                      : `Add ${selectedSprings.lh ? 'LH' : 'RH'} Spring to Cart`)
                 )}
               </button>
             )}

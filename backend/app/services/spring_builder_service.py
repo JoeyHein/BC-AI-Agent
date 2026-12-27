@@ -304,11 +304,29 @@ class SpringBuilderService:
         }
 
     def _match_sku(self, db: Session, part_number: str) -> Optional[Part]:
-        """Match a part number in the catalog."""
-        return db.query(Part).filter(
+        """Match a part number in the catalog or live storefront inventory."""
+        match = db.query(Part).filter(
             Part.bc_item_number == part_number,
             Part.catalog_status.in_(["active", "pending_review"]),
         ).first()
+        if match:
+            return match
+        try:
+            from app.services.storefront_service import item_in_inventory, lookup_inventory_item
+            if item_in_inventory(part_number):
+                row = lookup_inventory_item(part_number) or {}
+                stub = Part(
+                    bc_item_number=part_number,
+                    bc_description=row.get("displayName") or part_number,
+                    category="spring",
+                    catalog_status="active",
+                    retail_price=row.get("unitPrice") or None,
+                )
+                stub.id = None
+                return stub
+        except Exception:
+            logger.debug("Storefront inventory match skipped for %s", part_number)
+        return None
 
     def _try_step_up_wire(self, db: Session, wire_diameter: float,
                            coil_diameter: float, wind: str):
@@ -351,7 +369,6 @@ class SpringBuilderService:
             return {
                 "part_number": winder.part_number,
                 "description": winder.description,
-                "unit_cost": bc_item.get("unitCost", 0),
                 "unit_price": bc_item.get("unitPrice", 0),
             }
 
@@ -590,7 +607,6 @@ class SpringBuilderService:
             outer["rh_part"] = outer_rh.part_number
             outer["in_stock"] = self._match_sku(db, outer_lh.part_number) is not None
             outer_bc = mapper.bc_items.get(outer_lh.part_number, {})
-            outer["unit_cost"] = outer_bc.get("unitCost", 0)
             outer["unit_price"] = outer_bc.get("unitPrice", 0)
 
             # Match inner springs (3.75" coil) with pricing
@@ -600,7 +616,6 @@ class SpringBuilderService:
             inner["rh_part"] = inner_rh.part_number
             inner["in_stock"] = self._match_sku(db, inner_lh.part_number) is not None
             inner_bc = mapper.bc_items.get(inner_lh.part_number, {})
-            inner["unit_cost"] = inner_bc.get("unitCost", 0)
             inner["unit_price"] = inner_bc.get("unitPrice", 0)
 
             # Cone sets for both coils (includes pricing now)

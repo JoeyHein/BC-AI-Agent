@@ -4394,99 +4394,99 @@ def get_customer_history(
 
 
 # ============================================================================
-# PARTS CATALOG (Customer Browse - Read Only)
+# PARTS CATALOG (Customer storefront — live inventory)
 # ============================================================================
 
-def _is_catalog_visible(db: Session) -> bool:
-    """Check if catalog is enabled for customers."""
-    setting = db.query(AppSettings).filter(
-        AppSettings.setting_key == "catalog_visible_to_customers"
-    ).first()
-    if not setting:
-        return False  # Hidden by default until admin enables
-    return setting.setting_value is True or setting.setting_value == "true"
+def _raise_storefront_error(exc) -> None:
+    from app.services.storefront_service import StorefrontError
+    if isinstance(exc, StorefrontError):
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    raise exc
+
+
+@router.get("/catalog/categories")
+def catalog_categories(
+    current_user: User = Depends(get_current_customer),
+):
+    """Storefront categories dealers can browse."""
+    from app.services.storefront_service import list_categories
+    return {"categories": list_categories()}
 
 
 @router.get("/catalog")
 def browse_catalog(
     category: Optional[str] = None,
     search: Optional[str] = None,
+    panel_position: Optional[str] = None,
     skip: int = 0,
     limit: int = 50,
     current_user: User = Depends(get_current_customer),
     db: Session = Depends(get_db),
 ):
-    """Browse parts catalog (active items only, with tier pricing)."""
-    if not _is_catalog_visible(db):
-        return {"items": [], "count": 0, "pricing_tier": None, "catalog_hidden": True}
-    q = db.query(Part).filter(Part.catalog_status == "active")
-    if category:
-        q = q.filter(Part.category == category)
-    if search:
-        q = q.filter(
-            (Part.bc_item_number.ilike(f"%{search}%")) |
-            (Part.bc_description.ilike(f"%{search}%"))
+    """Browse live inventory priced at the logged-in customer's portal tier."""
+    from app.services.storefront_service import browse_catalog as storefront_browse
+    try:
+        return storefront_browse(
+            db,
+            bc_customer_id=current_user.bc_customer_id,
+            category=category,
+            search=search,
+            panel_position_filter=panel_position,
+            skip=skip,
+            limit=min(max(limit, 1), 200),
         )
-    parts = q.order_by(Part.bc_item_number).offset(skip).limit(limit).all()
-
-    # Get customer pricing tier
-    tier = _get_customer_pricing_tier(current_user.bc_customer_id, db)
-
-    return {
-        "items": [
-            {
-                "id": p.id,
-                "item_number": p.bc_item_number,
-                "description": p.bc_description,
-                "category": p.category,
-                "subcategory": p.subcategory,
-                "attributes": p.attributes,
-                "retail_price": float(p.retail_price) if p.retail_price else None,
-                "lead_time_days": p.lead_time_days,
-            }
-            for p in parts
-        ],
-        "count": len(parts),
-        "pricing_tier": tier,
-    }
+    except Exception as exc:
+        _raise_storefront_error(exc)
 
 
 @router.get("/catalog/search")
 def search_catalog(
     q: str,
     category: Optional[str] = None,
+    panel_position: Optional[str] = None,
     skip: int = 0,
     limit: int = 50,
     current_user: User = Depends(get_current_customer),
     db: Session = Depends(get_db),
 ):
-    """Keyword search in parts catalog."""
-    if not _is_catalog_visible(db):
-        return {"items": [], "count": 0, "catalog_hidden": True}
-    query = db.query(Part).filter(
-        Part.catalog_status == "active",
-        (Part.bc_item_number.ilike(f"%{q}%")) |
-        (Part.bc_description.ilike(f"%{q}%"))
-    )
-    if category:
-        query = query.filter(Part.category == category)
-    parts = query.order_by(Part.bc_item_number).offset(skip).limit(limit).all()
+    """Keyword search across live storefront inventory."""
+    from app.services.storefront_service import browse_catalog as storefront_browse
+    try:
+        return storefront_browse(
+            db,
+            bc_customer_id=current_user.bc_customer_id,
+            category=category,
+            search=q,
+            panel_position_filter=panel_position,
+            skip=skip,
+            limit=min(max(limit, 1), 200),
+        )
+    except Exception as exc:
+        _raise_storefront_error(exc)
 
-    return {
-        "items": [
-            {
-                "id": p.id,
-                "item_number": p.bc_item_number,
-                "description": p.bc_description,
-                "category": p.category,
-                "subcategory": p.subcategory,
-                "attributes": p.attributes,
-                "retail_price": float(p.retail_price) if p.retail_price else None,
-            }
-            for p in parts
-        ],
-        "count": len(parts),
-    }
+
+class ReplacementPanelPackageRequest(BaseModel):
+    item_number: str
+    quantity: int = 1
+
+
+@router.post("/catalog/replacement-panel-package")
+def replacement_panel_package(
+    body: ReplacementPanelPackageRequest,
+    current_user: User = Depends(get_current_customer),
+    db: Session = Depends(get_db),
+):
+    """Price a standalone replacement panel with WRAP as one package."""
+    from app.services.storefront_service import build_replacement_panel_package
+    try:
+        return build_replacement_panel_package(
+            db,
+            bc_customer_id=current_user.bc_customer_id,
+            item_number=body.item_number,
+            quantity=body.quantity,
+        )
+    except Exception as exc:
+        _raise_storefront_error(exc)
 
 
 # ============================================================================
@@ -4505,6 +4505,7 @@ class SpringBuilderRequest(BaseModel):
     high_lift_inches: int = 0
     lift_type: str = "standard_15"   # standard_12, standard_15, high_lift, vertical, low_headroom
     assembly: str = "standard"        # standard, single
+    include_cones: bool = True
 
 
 class SpringLookupRequest(BaseModel):
@@ -4588,7 +4589,13 @@ def spring_builder_calculate(
         high_lift_inches=high_lift_inches,
         lift_type=lift_type,
     )
-    return result
+    from app.services.storefront_service import apply_portal_prices_to_spring_result
+    return apply_portal_prices_to_spring_result(
+        result,
+        db=db,
+        bc_customer_id=current_user.bc_customer_id,
+        include_cones=body.include_cones,
+    )
 
 
 @router.get("/spring-builder/drums")
@@ -4611,7 +4618,7 @@ def spring_builder_convert(
     """Convert current spring specs to replacement spring specs."""
     from app.services.spring_builder_service import spring_builder_service
 
-    return spring_builder_service.convert_spring(
+    result = spring_builder_service.convert_spring(
         db=db,
         current_wire=body.current_wire,
         current_coil=body.current_coil,
@@ -4621,6 +4628,13 @@ def spring_builder_convert(
         replacement_coil=body.replacement_coil,
         replacement_wire=body.replacement_wire,
         target_cycles=body.cycleLife or body.target_cycles,
+    )
+    from app.services.storefront_service import apply_portal_prices_to_spring_result
+    return apply_portal_prices_to_spring_result(
+        result,
+        db=db,
+        bc_customer_id=current_user.bc_customer_id,
+        include_cones=True,
     )
 
 
@@ -4633,11 +4647,18 @@ def spring_builder_lookup(
     """Look up a spring by direct specs (wire, coil diameter) and match to catalog."""
     from app.services.spring_builder_service import spring_builder_service
 
-    return spring_builder_service.lookup_by_specs(
+    result = spring_builder_service.lookup_by_specs(
         db=db,
         wire_diameter=body.wire_diameter,
         coil_diameter=body.coil_diameter,
         spring_length=body.spring_length,
+    )
+    from app.services.storefront_service import apply_portal_prices_to_spring_result
+    return apply_portal_prices_to_spring_result(
+        result,
+        db=db,
+        bc_customer_id=current_user.bc_customer_id,
+        include_cones=True,
     )
 
 
@@ -4864,10 +4885,17 @@ def section_finder_review(
 class CartItem(BaseModel):
     item_number: str
     description: Optional[str] = None
-    quantity: int = 1
+    quantity: float = 1
+    unit_price_estimate: Optional[float] = None
+    source: Optional[str] = None
+    package_id: Optional[str] = None
+    package_kind: Optional[str] = None
+    package_title: Optional[str] = None
+    panel_position: Optional[str] = None
 
 class CartQuoteRequest(BaseModel):
     items: List[CartItem]
+    delivery_type: str = "delivery"
 
 class CartPlaceOrderRequest(BaseModel):
     bc_quote_id: str
@@ -4896,167 +4924,184 @@ def create_cart_quote(
             detail="Cart is empty."
         )
 
+    from app.services.storefront_service import (
+        StorefrontError,
+        bc_is_configured,
+        local_quote_from_cart,
+        price_cart_lines,
+        redact_customer_payload,
+    )
+
+    cart_items = [item.model_dump() if hasattr(item, "model_dump") else item.dict() for item in body.items]
+
     try:
-        pricing_tier = _get_customer_pricing_tier(current_user.bc_customer_id, db)
+        priced = price_cart_lines(
+            db,
+            bc_customer_id=current_user.bc_customer_id,
+            items=cart_items,
+            delivery_type=body.delivery_type,
+        )
+    except StorefrontError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
-        # Warm BC cost cache for all part numbers
-        part_numbers = [item.item_number for item in body.items]
-        warm_bc_cost_cache(part_numbers)
-
-        # Create BC quote
+    try:
         quote_data = {
             "customerId": current_user.bc_customer_id,
             "externalDocumentNumber": f"CART-{current_user.id}",
         }
-        bc_quote = bc_client.create_sales_quote(quote_data)
-        if not bc_quote:
+        try:
+            bc_quote = bc_client.create_sales_quote(quote_data)
+        except Exception as exc:
+            if not bc_is_configured():
+                return local_quote_from_cart(
+                    db,
+                    user_id=current_user.id,
+                    bc_customer_id=current_user.bc_customer_id,
+                    items=cart_items,
+                )
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to create quote in Business Central"
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Business Central is busy — retry",
+            ) from exc
+        if not bc_quote:
+            if not bc_is_configured():
+                return local_quote_from_cart(
+                    db,
+                    user_id=current_user.id,
+                    bc_customer_id=current_user.bc_customer_id,
+                    items=cart_items,
+                )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Business Central is busy — retry",
             )
 
         bc_quote_id = bc_quote.get("id")
         bc_quote_number = bc_quote.get("number")
         logger.info(f"Created cart BC quote: {bc_quote_number} (ID: {bc_quote_id})")
 
-        # Add line items. A cart that is only steel sections uses the
-        # item-card list price when replacement-section pricing or the
-        # section finder is on. Shadow logs that price and leaves BC's
-        # customer price in place. Off matches the previous cart.
-        from app.services.quote_price_overrides import (
-            card_list_price,
-            is_section_panel_line,
-            load_price_overrides,
-        )
-        price_settings = load_price_overrides(db)
-        sections_only = all(
-            is_section_panel_line({"part_number": item.item_number})
-            for item in body.items
-        )
-        list_price_mode = "off"
-        if sections_only and (
-            price_settings.panel_mode == "on" or price_settings.finder_mode == "on"
-        ):
-            list_price_mode = "on"
-        elif sections_only and price_settings.panel_mode == "shadow":
-            list_price_mode = "shadow"
-
-        line_pricing = []
         lines_failed = []
-
-        for item in body.items:
-            try:
-                line_data = {
-                    "lineType": "Item",
-                    "lineObjectNumber": item.item_number,
-                    "description": item.description or "",
-                    "quantity": item.quantity,
-                }
-                added_line = bc_client.add_quote_line(bc_quote_id, line_data)
-
-                # Trust BC SalesPriceLists for the price — do NOT override with
-                # the legacy margin engine. BC resolves the unit price on POST
-                # (Customer → Price Group → All Customers → Item card).
-                # A sections-only cart is the exception when that switch is on:
-                # the sell price is the item card, not the customer's group.
-                unit_price = added_line.get("unitPrice", 0)
-                pricing_flag = None
-                if list_price_mode != "off":
-                    # A failed price write must not look like a missing item.
-                    # The line stays at the customer price and is reported
-                    # on line_pricing with a flag.
-                    try:
-                        card_price = card_list_price(item.item_number)
-                        if card_price is None:
-                            logger.info(
-                                "%squote_replacement_section_pricing: %s list price missing; customer price kept",
-                                "SHADOW " if list_price_mode == "shadow" else "",
-                                item.item_number,
-                            )
-                        elif list_price_mode == "shadow":
-                            logger.info(
-                                "SHADOW quote_replacement_section_pricing: cart %s would be list $%.2f; quote unchanged",
-                                item.item_number, float(card_price),
-                            )
-                        else:
-                            # discountPercent and discountAmount are on the
-                            # sales quote line, so zeroing them keeps the
-                            # patched unit price at full list.
-                            bc_client.update_quote_line(
-                                bc_quote_id,
-                                added_line["id"],
-                                added_line.get("@odata.etag", "*"),
-                                {
-                                    "unitPrice": float(card_price),
-                                    "discountPercent": 0,
-                                    "discountAmount": 0,
-                                },
-                            )
-                            unit_price = float(card_price)
-                            if getattr(card_price, "source", "") == "export":
-                                pricing_flag = (
-                                    f"FLAG: {item.item_number} list price (export price)"
-                                )
-                            logger.info(
-                                "quote_replacement_section_pricing: cart %s fixed at list $%.2f",
-                                item.item_number, float(card_price),
-                            )
-                    except Exception as price_err:
-                        logger.warning(
-                            "Cart list price was not written for %s: %s",
-                            item.item_number, price_err,
-                        )
-                        pricing_flag = (
-                            f"FLAG: {item.item_number} list price could not be "
-                            "written; customer price kept"
-                        )
-                line_pricing.append({
-                    "item_number": item.item_number,
-                    "description": added_line.get("description", item.description or ""),
-                    "quantity": item.quantity,
-                    "unit_price": unit_price,
-                    "line_total": round(float(unit_price) * item.quantity, 2),
-                    "pricing_flag": pricing_flag,
-                })
-
-            except Exception as line_err:
-                logger.warning(f"Cart: failed to add line {item.item_number}: {line_err}")
-                # Fall back to Comment line
+        written_lines = []
+        package_headers = set()
+        for line in priced["line_pricing"]:
+            kind = line.get("package_kind")
+            header = None
+            if kind == "replacement_panel" and "replacement_panel" not in package_headers:
+                header = "(1) Replacement panels"
+                package_headers.add("replacement_panel")
+            elif kind in {"spring-builder", "spring_assembly"} and "spring" not in package_headers:
+                header = "(1) Complete spring assembly"
+                package_headers.add("spring")
+            if header:
                 try:
-                    comment_data = {
+                    bc_client.add_quote_line(bc_quote_id, {
                         "lineType": "Comment",
-                        "description": f"{item.item_number} - {item.description or 'N/A'} (x{item.quantity}) [item not found]",
-                    }
-                    bc_client.add_quote_line(bc_quote_id, comment_data)
+                        "description": header,
+                    })
                 except Exception:
                     pass
-                lines_failed.append(item.item_number)
+            try:
+                added_line = bc_client.add_quote_line(bc_quote_id, {
+                    "lineType": "Item",
+                    "lineObjectNumber": line["item_number"],
+                    "description": line.get("description") or "",
+                    "quantity": line.get("quantity") or 1,
+                })
+                unit_price = line.get("unit_price") or 0
+                try:
+                    bc_client.update_quote_line(
+                        bc_quote_id,
+                        added_line["id"],
+                        added_line.get("@odata.etag", "*"),
+                        {
+                            "unitPrice": float(unit_price),
+                            "discountPercent": 0,
+                            "discountAmount": 0,
+                        },
+                    )
+                except Exception as price_err:
+                    logger.warning("Cart storefront price was not written for %s: %s", line["item_number"], price_err)
+                written_lines.append({
+                    "item_number": line["item_number"],
+                    "description": added_line.get("description", line.get("description") or ""),
+                    "quantity": line.get("quantity") or 1,
+                    "unit_price": unit_price,
+                    "line_total": line.get("line_total"),
+                    "package_id": line.get("package_id"),
+                    "package_kind": line.get("package_kind"),
+                    "panel_position": line.get("panel_position"),
+                })
+            except Exception as line_err:
+                logger.warning(f"Cart: failed to add line {line['item_number']}: {line_err}")
+                try:
+                    bc_client.add_quote_line(bc_quote_id, {
+                        "lineType": "Comment",
+                        "description": f"{line['item_number']} - {line.get('description') or 'N/A'} (x{line.get('quantity') or 1}) [item not found]",
+                    })
+                except Exception:
+                    pass
+                lines_failed.append(line["item_number"])
 
-        # Fetch final quote totals from BC
-        final_quote = bc_client.get_sales_quote(bc_quote_id)
-        subtotal = final_quote.get("totalAmountExcludingTax", 0)
-        total = final_quote.get("totalAmountIncludingTax", 0)
-        tax = round(total - subtotal, 2) if total and subtotal else 0
+        freight = priced.get("freight")
+        if freight:
+            try:
+                added = bc_client.add_quote_line(bc_quote_id, {
+                    "lineType": "Item",
+                    "lineObjectNumber": "FREIGHT",
+                    "description": freight.get("description") or "Freight",
+                    "quantity": 1,
+                })
+                bc_client.update_quote_line(
+                    bc_quote_id,
+                    added["id"],
+                    added.get("@odata.etag", "*"),
+                    {"unitPrice": float(freight.get("unit_price") or 0), "discountPercent": 0, "discountAmount": 0},
+                )
+            except Exception as freight_err:
+                logger.warning("Cart freight line was not written: %s", freight_err)
 
-        return {
+        try:
+            final_quote = bc_client.get_sales_quote(bc_quote_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Business Central is busy — retry",
+            ) from exc
+
+        subtotal = priced["pricing"]["subtotal"]
+        freight_amount = priced["pricing"].get("freight") or 0
+        tax = 0
+        if final_quote:
+            bc_subtotal = final_quote.get("totalAmountExcludingTax")
+            bc_total = final_quote.get("totalAmountIncludingTax")
+            if bc_subtotal:
+                subtotal = bc_subtotal
+            if bc_total and bc_subtotal:
+                tax = round(bc_total - bc_subtotal, 2)
+        total = round(float(subtotal or 0) + float(tax or 0), 2) if tax else priced["pricing"]["total"]
+
+        return redact_customer_payload({
             "bc_quote_id": bc_quote_id,
             "bc_quote_number": bc_quote_number,
             "pricing": {
                 "subtotal": subtotal,
                 "tax": tax,
-                "total": total,
+                "freight": freight_amount,
+                "total": total if tax else priced["pricing"]["total"],
             },
-            "line_pricing": line_pricing,
+            "line_pricing": written_lines or priced["line_pricing"],
+            "packages": priced.get("packages") or [],
+            "freight_note": "Freight extra",
             "lines_failed": lines_failed,
-        }
+        })
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error creating cart quote: {e}", exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to create quote: {str(e)}"
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Business Central is busy — retry",
         )
 
 
@@ -5076,6 +5121,18 @@ def place_order_from_cart(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No quote ID provided."
+        )
+
+    from app.services.customer_quote_history import require_customer_po, QuoteHistoryError
+    try:
+        require_customer_po(body.customer_po)
+    except QuoteHistoryError as exc:
+        _raise_history_error(exc)
+
+    if str(body.bc_quote_id).startswith("local-"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Business Central is busy — retry",
         )
 
     try:

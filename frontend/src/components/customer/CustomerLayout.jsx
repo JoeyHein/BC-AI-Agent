@@ -40,18 +40,17 @@ function CustomerLayout() {
     { path: '', label: 'Dashboard', icon: HomeIcon },
     { path: 'saved-quotes', label: 'My Quotes', icon: DocumentIcon },
     { path: 'section-finder', label: 'Sections', icon: CatalogIcon, finder: true },
-    { path: 'catalog', label: 'Catalog', icon: CatalogIcon, dealerOnly: true, wip: true },
-    { path: 'spring-builder', label: 'Spring Builder', icon: SpringIcon, dealerOnly: true, wip: true },
-    { path: 'cart', label: 'Cart', icon: ShoppingBagIcon, badge: true, dealerOnly: true, wip: true },
+    { path: 'catalog', label: 'Catalog', icon: CatalogIcon, dealerOnly: true, storefront: true },
+    { path: 'spring-builder', label: 'Spring Builder', icon: SpringIcon, dealerOnly: true, storefront: true },
+    { path: 'cart', label: 'Cart', icon: ShoppingBagIcon, badge: true, dealerOnly: true, storefront: true },
     { path: 'projects', label: 'Projects', icon: ProjectIcon, homeBuilderOnly: true },
     { path: 'orders', label: 'Orders', icon: ShoppingCartIcon },
     { path: 'account', label: 'Account', icon: UserIcon },
   ]
 
   const navItems = allNavItems.filter(item => {
-    // Not-yet-released parts experience (Catalog / Spring Builder / Cart).
     if (item.finder && finderMode !== 'on') return false
-    if (item.wip && !CUSTOMER_PARTS_FEATURES_ENABLED && !(item.path === 'cart' && finderMode === 'on')) return false
+    if (item.storefront && !CUSTOMER_PARTS_FEATURES_ENABLED) return false
     if (item.dealerOnly && !isDealer) return false
     if (item.homeBuilderOnly && !isHomeBuilder) return false
     return true

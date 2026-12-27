@@ -3,6 +3,10 @@ import { createContext, useContext, useState, useEffect, useCallback } from 'rea
 const CartContext = createContext(null);
 const STORAGE_KEY = 'partsCart';
 
+export function cartLineKey(item) {
+  return `${item?.package_id || ''}::${item?.item_number || ''}`;
+}
+
 export function CartProvider({ children }) {
   const [items, setItems] = useState(() => {
     try {
@@ -33,7 +37,7 @@ export function CartProvider({ children }) {
   const addItem = useCallback((item) => {
     clearQuote();
     setItems(prev => {
-      const existing = prev.findIndex(i => i.item_number === item.item_number);
+      const existing = prev.findIndex(i => cartLineKey(i) === cartLineKey(item));
       if (existing >= 0) {
         const updated = [...prev];
         updated[existing] = {
@@ -51,7 +55,7 @@ export function CartProvider({ children }) {
     setItems(prev => {
       const updated = [...prev];
       for (const item of newItems) {
-        const existing = updated.findIndex(i => i.item_number === item.item_number);
+        const existing = updated.findIndex(i => cartLineKey(i) === cartLineKey(item));
         if (existing >= 0) {
           updated[existing] = {
             ...updated[existing],
@@ -65,18 +69,19 @@ export function CartProvider({ children }) {
     });
   }, [clearQuote]);
 
-  const removeItem = useCallback((item_number) => {
+  const removeItem = useCallback((lineKey) => {
     clearQuote();
-    setItems(prev => prev.filter(i => i.item_number !== item_number));
+    setItems(prev => prev.filter(i => cartLineKey(i) !== lineKey && i.item_number !== lineKey));
   }, [clearQuote]);
 
-  const updateQuantity = useCallback((item_number, quantity) => {
+  const updateQuantity = useCallback((lineKey, quantity) => {
     clearQuote();
+    const matches = (i) => cartLineKey(i) === lineKey || i.item_number === lineKey;
     if (quantity <= 0) {
-      setItems(prev => prev.filter(i => i.item_number !== item_number));
+      setItems(prev => prev.filter(i => !matches(i)));
     } else {
       setItems(prev => prev.map(i =>
-        i.item_number === item_number ? { ...i, quantity } : i
+        matches(i) ? { ...i, quantity } : i
       ));
     }
   }, [clearQuote]);
@@ -94,7 +99,7 @@ export function CartProvider({ children }) {
 
   const value = {
     items,
-    itemCount: items.reduce((sum, i) => sum + i.quantity, 0),
+    itemCount: items.length,
     bcQuoteId,
     bcQuoteNumber,
     quotePricing,
@@ -102,6 +107,7 @@ export function CartProvider({ children }) {
     addItems,
     removeItem,
     updateQuantity,
+    cartLineKey,
     clearCart,
     clearQuote,
     setQuoteResult,
