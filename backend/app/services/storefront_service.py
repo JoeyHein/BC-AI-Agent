@@ -11,6 +11,7 @@ vendor names, or margin notes.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import time
 import uuid
@@ -57,7 +58,6 @@ _INTERNAL_KEYS = frozenset({
     "unitCost",
     "unit_cost",
     "cost",
-    "margin",
     "margin_pct",
     "marginPercent",
     "gross_margin",
@@ -69,6 +69,7 @@ _INTERNAL_KEYS = frozenset({
     "price_note",
     "retail_price",
 })
+# Shaft fitment uses "margin" for leftover inches. That is not a price margin.
 _INTERNAL_TEXT = re.compile(
     r"(unit\s*cost|gross\s*margin|margin\s*%|price\s*note|cost\s*adj)",
     re.IGNORECASE,
@@ -462,14 +463,17 @@ def browse_catalog(
         if cat == "replacement_panels" and position:
             if panel_position(description, number) != position:
                 continue
+        matched.append((number, cat, row))
+
+    matched.sort(key=lambda item: item[0])
+    page = matched[skip: skip + limit]
+    items = []
+    for _number, cat, row in page:
         public = _public_item(row, db=db, tier=tier, category=cat)
         if public:
-            matched.append(public)
-
-    matched.sort(key=lambda item: item["item_number"])
-    page = matched[skip: skip + limit]
+            items.append(public)
     return redact_customer_payload({
-        "items": page,
+        "items": items,
         "count": len(matched),
         "pricing_tier": tier,
         "categories": list_categories(),
@@ -638,7 +642,7 @@ def apply_portal_prices_to_spring_result(
     calc = result.get("calculation") or result.get("replacement") or result.get("specs") or {}
     if isinstance(calc, dict):
         length = calc.get("length")
-    length_in = float(length) if length else 1.0
+    length_in = float(math.ceil(float(length))) if length else 1.0
 
     priced_springs = {}
     for side in ("lh", "rh"):
@@ -818,7 +822,12 @@ def price_cart_lines(
     for item in expanded:
         number = str(item.get("item_number") or "")
         description = str(item.get("description") or "")
-        qty = max(int(item.get("quantity") or 1), 1)
+        try:
+            qty = float(item.get("quantity") or 1)
+        except (TypeError, ValueError):
+            qty = 1.0
+        if qty <= 0:
+            qty = 1.0
         row = inventory.get(number) or lookup_inventory_item(number) or {}
         if not description:
             description = _description(row)

@@ -37,7 +37,7 @@ function positionLabel(position) {
 export default function PartsCatalog() {
   const [parts, setParts] = useState([]);
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = useState('weather_stripping');
   const [panelPosition, setPanelPosition] = useState('');
   const [loading, setLoading] = useState(false);
   const [pricingTier, setPricingTier] = useState(null);

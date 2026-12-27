@@ -4885,7 +4885,7 @@ def section_finder_review(
 class CartItem(BaseModel):
     item_number: str
     description: Optional[str] = None
-    quantity: int = 1
+    quantity: float = 1
     unit_price_estimate: Optional[float] = None
     source: Optional[str] = None
     package_id: Optional[str] = None

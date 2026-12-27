@@ -368,7 +368,7 @@ export default function SpringBuilder() {
 
   const handleAddToCart = useCallback(() => {
     const cartItems = [];
-    const springLen = result?.calculation?.length || result?.specs?.length || parseFloat(directForm.spring_length) || 1;
+    const springLen = Math.ceil(result?.calculation?.length || result?.specs?.length || parseFloat(directForm.spring_length) || 1);
     for (const side of ['lh', 'rh']) {
       if (!selectedSprings[side]) continue;
       const spring = result?.springs?.[side];
@@ -423,7 +423,8 @@ export default function SpringBuilder() {
   const calc = result?.calculation;
   const specs = result?.specs;
   const hasResult = result?.success;
-  const springLen = calc?.length || result?.replacement?.length || specs?.length || parseFloat(directForm.spring_length) || null;
+  const rawSpringLen = calc?.length || result?.replacement?.length || specs?.length || parseFloat(directForm.spring_length) || null;
+  const springLen = rawSpringLen ? Math.ceil(rawSpringLen) : null;
   const canAddToCart = hasResult && (
     (selectedSprings.lh && result?.springs?.lh?.matched) ||
     (selectedSprings.rh && result?.springs?.rh?.matched)
@@ -1059,7 +1060,7 @@ export default function SpringBuilder() {
               </h3>
               <p className={`text-sm mt-1 ${result.shaft_fitment.fits ? 'text-green-700' : 'text-red-700'}`}>
                 Required: {result.shaft_fitment.required_width}" / Available: {result.shaft_fitment.door_width}"
-                {' '}({result.shaft_fitment.margin > 0 ? '+' : ''}{result.shaft_fitment.margin}" margin)
+                {' '}({result.shaft_fitment.margin > 0 ? '+' : ''}{result.shaft_fitment.margin}" clearance)
               </p>
               <details className="mt-2">
                 <summary className={`text-xs cursor-pointer ${result.shaft_fitment.fits ? 'text-green-600' : 'text-red-600'}`}>

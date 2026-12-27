@@ -400,6 +400,53 @@ def test_spring_result_strips_cost_and_adds_cone_package():
     _no_leak(priced)
 
 
+def test_catalog_browse_does_not_price_every_panel_before_paging():
+    db = _session()
+    _seed(db)
+    payload = browse_catalog(db, bc_customer_id="guid-1", category="replacement_panels", limit=1)
+    assert payload["count"] >= 2
+    assert len(payload["items"]) == 1
+    _no_leak(payload)
+
+
+def test_spring_fitment_keeps_clearance_inches():
+    db = _session()
+    _seed(db)
+    priced = apply_portal_prices_to_spring_result(
+        {
+            "success": True,
+            "calculation": {"length": 24, "wire_diameter": 0.218, "coil_diameter": 2.0},
+            "springs": {
+                "lh": {"part_number": "SP11-21820-01", "matched": True, "price": 0.85},
+                "rh": {"part_number": "SP11-21820-02", "matched": True, "price": 0.85},
+            },
+            "shaft_fitment": {"fits": True, "required_width": 70.58, "door_width": 108, "margin": 37.42},
+        },
+        db=db,
+        bc_customer_id="guid-1",
+        include_cones=True,
+    )
+    assert priced["shaft_fitment"]["margin"] == 37.42
+
+
+def test_cart_accepts_fractional_spring_lengths():
+    db = _session()
+    _seed(db)
+    priced = price_cart_lines(
+        db,
+        bc_customer_id="guid-1",
+        items=[{
+            "item_number": "SP11-21820-01",
+            "description": "LH spring",
+            "quantity": 23.93,
+            "package_kind": "spring_assembly",
+        }],
+    )
+    spring = next(line for line in priced["line_pricing"] if line["item_number"] == "SP11-21820-01")
+    assert spring["quantity"] == 23.93
+    _no_leak(priced)
+
+
 def test_cart_prices_packages_floors_freight_and_hides_cost():
     db = _session()
     _seed(db, province="Alberta")

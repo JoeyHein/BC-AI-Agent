@@ -56,7 +56,9 @@ export default function PartsCart() {
       setPackages(res.data.packages || []);
     } catch (e) {
       const detail = e.response?.data?.detail;
-      setError(typeof detail === 'string' ? detail : 'Business Central is busy — retry');
+      if (typeof detail === 'string') setError(detail);
+      else if (Array.isArray(detail) && detail[0]?.msg) setError(detail[0].msg);
+      else setError(e.response?.status === 503 ? 'Business Central is busy — retry' : 'Failed to create quote');
     }
     setLoading(false);
   }
@@ -155,9 +157,10 @@ export default function PartsCart() {
                 <td className="px-4 py-3 text-center">
                   <input
                     type="number"
-                    min="1"
+                    min="0.01"
+                    step="any"
                     value={item.quantity}
-                    onChange={e => updateQuantity(key, parseInt(e.target.value) || 1)}
+                    onChange={e => updateQuantity(key, parseFloat(e.target.value) || 1)}
                     className="w-16 text-center px-2 py-1 border rounded text-sm"
                   />
                 </td>
