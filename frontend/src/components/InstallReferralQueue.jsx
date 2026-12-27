@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { installReferralsAdminApi } from '../api/client'
+import { installReferralsAdminApi, installHandoffsAdminApi } from '../api/client'
 import { formatDate } from '../utils/datetime'
 
 const STATUS_OPTIONS = [
@@ -45,6 +45,16 @@ function InstallReferralQueue() {
       queryClient.invalidateQueries({ queryKey: ['installReferrals'] })
     }
   })
+
+  const { data: handoffData } = useQuery({
+    queryKey: ['installHandoffs'],
+    queryFn: async () => (await installHandoffsAdminApi.list()).data,
+  })
+  const handoffMutation = useMutation({
+    mutationFn: ({ id, data }) => installHandoffsAdminApi.update(id, data),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['installHandoffs'] }),
+  })
+  const handoffs = handoffData?.handoffs || []
 
   const allReferrals = referrals?.referrals || referrals || []
 
@@ -101,6 +111,41 @@ function InstallReferralQueue() {
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Install Referrals</h1>
         <p className="mt-1 text-sm text-gray-500">Manage installation referral requests from home builders</p>
+      </div>
+
+      <div className="bg-white shadow rounded-lg p-6">
+        <h2 className="text-lg font-medium text-gray-900">Elevated Doors install hand-offs</h2>
+        <p className="mt-1 text-sm text-gray-500">
+          Portal requests only. Nothing is emailed from this queue.
+        </p>
+        {handoffs.length === 0 ? (
+          <p className="mt-4 text-sm text-gray-500">No install hand-off requests yet.</p>
+        ) : (
+          <ul className="mt-4 divide-y divide-gray-200">
+            {handoffs.map((row) => (
+              <li key={row.id} className="py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-medium text-gray-900">
+                    {row.customer_name || row.customer_email} · {row.source_type} {row.source_number || row.source_id}
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    {row.site_address || 'No site address'} · {row.status}
+                  </p>
+                </div>
+                <select
+                  value={row.status}
+                  onChange={(e) => handoffMutation.mutate({ id: row.id, data: { status: e.target.value } })}
+                  className="border border-gray-300 rounded-md px-2 py-1 text-sm"
+                >
+                  <option value="new">New</option>
+                  <option value="reviewing">Reviewing</option>
+                  <option value="handed_off">Handed off</option>
+                  <option value="declined">Declined</option>
+                </select>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {/* Filter tabs */}

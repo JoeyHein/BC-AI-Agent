@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 # Import API routers
 from app.api import feedback, auth, email_connections, email_feedback, quotes, orders, analytics, door_configurator, spring_builder
 from app.api import customer_auth, customer_portal, admin_customers, admin_quotes, delay_alerts, inventory, production, production_tasks
-from app.api import chat, quote_review, projects, install_referrals
+from app.api import chat, quote_review, projects, install_referrals, customer_cx
 from app.api import settings as settings_api
 from app.api import catalog
 from app.api import inventory_agent
@@ -381,6 +381,10 @@ logger.info(f"Including install_referrals customer router: {install_referrals.cu
 app.include_router(install_referrals.customer_router)
 logger.info(f"Including install_referrals admin router: {install_referrals.admin_router.prefix}")
 app.include_router(install_referrals.admin_router)
+
+logger.info(f"Including customer CX router: {customer_cx.router.prefix}")
+app.include_router(customer_cx.router)
+app.include_router(customer_cx.admin_router)
 
 # Weekly Email Agent router
 logger.info(f"Including email_agent router: {email_agent.router.prefix}")

@@ -152,6 +152,9 @@ export const quoteHistoryApi = {
     customerApiClient.post(`/api/customer/portal/quotes/${quoteId}/convert`, {
       customer_po: customerPo,
     }),
+
+  duplicate: (quoteId) =>
+    customerApiClient.post(`/api/customer/portal/quotes/history/${quoteId}/duplicate`),
 };
 
 // BC Quotes API (Customer's BC quotes)
@@ -194,6 +197,17 @@ export const ordersApi = {
     customerApiClient.get(`/api/customer/portal/orders/${orderId}/acknowledgement`, {
       responseType: 'blob'
     }),
+
+  listDocuments: (orderId) =>
+    customerApiClient.get(`/api/customer/portal/orders/${orderId}/documents`),
+
+  downloadDocument: (orderId, docType) =>
+    customerApiClient.get(`/api/customer/portal/orders/${orderId}/documents/${docType}`, {
+      responseType: 'blob'
+    }),
+
+  reorder: (orderId) =>
+    customerApiClient.post(`/api/customer/portal/orders/${orderId}/reorder`),
 };
 
 // Customer History API
@@ -344,6 +358,24 @@ export const installPricingApi = {
   // Backend hits a cached dict first, then Google Distance Matrix.
   travelQuote: (town) =>
     customerApiClient.get('/api/customer/portal/install-travel-quote', { params: { town } }),
+};
+
+export const accountDefaultsApi = {
+  get: () => customerApiClient.get('/api/customer/portal/account-defaults'),
+  save: (fields) => customerApiClient.put('/api/customer/portal/account-defaults', { fields }),
+};
+
+export const operatorFitApi = {
+  fit: (door) => customerApiClient.post('/api/customer/portal/operators/fit', door),
+};
+
+export const installHandoffsApi = {
+  list: () => customerApiClient.get('/api/customer/portal/install-handoffs'),
+  create: (data) => customerApiClient.post('/api/customer/portal/install-handoffs', data),
+};
+
+export const orderingProfileApi = {
+  get: () => customerApiClient.get('/api/customer/portal/ordering-profile'),
 };
 
 // Install Referrals API (Customer)

@@ -146,6 +146,8 @@ FIELD_SPECS = (
     ("operator", "Operator", ()),
     ("accessories", "Accessories", ()),
     ("delivery_type", "Pickup / delivery", ("pickup", "delivery")),
+    ("astragal_size", "Bottom rubber", ("3", "4", "6.5")),
+    ("lhr_mount", "Low-headroom mount", ("front", "rear")),
 )
 
 # Profile key -> configurator door key. delivery_type is quote-level.

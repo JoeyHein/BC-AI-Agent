@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCustomerAuth } from '../../contexts/CustomerAuthContext'
-import { customerAuthApi, customerTeamApi } from '../../api/customerClient'
+import { customerAuthApi, customerTeamApi, accountDefaultsApi } from '../../api/customerClient'
 import { formatDate } from '../../utils/datetime'
 
 function CustomerAccount() {
@@ -13,6 +13,23 @@ function CustomerAccount() {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [message, setMessage] = useState({ type: '', text: '' })
+  const queryClient = useQueryClient()
+  const { data: defaults } = useQuery({
+    queryKey: ['accountDefaults'],
+    queryFn: async () => (await accountDefaultsApi.get()).data,
+    enabled: isBCLinked,
+  })
+  const [defaultDraft, setDefaultDraft] = useState({})
+  const saveDefaults = useMutation({
+    mutationFn: (fields) => accountDefaultsApi.save(fields),
+    onSuccess: (response) => {
+      queryClient.setQueryData(['accountDefaults'], response.data)
+      setMessage({ type: 'success', text: 'Quote defaults saved. New quotes will start with these choices.' })
+    },
+    onError: (error) => {
+      setMessage({ type: 'error', text: error.response?.data?.detail || 'Could not save defaults' })
+    },
+  })
 
   const handleUpdateName = async () => {
     if (!name.trim()) {
@@ -44,6 +61,10 @@ function CustomerAccount() {
       setMessage({ type: 'error', text: error.response?.data?.detail || 'Failed to change password' })
     }
   })
+
+  useEffect(() => {
+    if (defaults?.fields) setDefaultDraft(defaults.fields)
+  }, [defaults])
 
   const handleChangePassword = async (e) => {
     e.preventDefault()
@@ -185,6 +206,42 @@ function CustomerAccount() {
           )}
         </div>
       </div>
+
+      {isBCLinked && (
+        <div className="bg-white shadow rounded-lg">
+          <div className="px-6 py-4 border-b border-gray-200">
+            <h2 className="text-lg font-medium text-gray-900">Quote defaults</h2>
+            <p className="mt-1 text-sm text-gray-500">
+              These choices pre-fill the Quote Builder. Staff can also set them on your ordering profile.
+            </p>
+          </div>
+          <div className="px-6 py-4 space-y-3">
+            {(defaults?.catalog || []).map((item) => (
+              <label key={item.key} className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                <span className="text-sm font-medium text-gray-700">{item.label}</span>
+                <select
+                  value={defaultDraft[item.key] || ''}
+                  onChange={(e) => setDefaultDraft((prev) => ({ ...prev, [item.key]: e.target.value }))}
+                  className="border border-gray-300 rounded-md px-2 py-1 text-sm"
+                >
+                  <option value="">Not set</option>
+                  {(item.choices || []).map((choice) => (
+                    <option key={choice} value={choice}>{choice}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            <button
+              type="button"
+              onClick={() => saveDefaults.mutate(defaultDraft)}
+              disabled={saveDefaults.isPending}
+              className="inline-flex items-center px-4 py-2 text-sm font-medium rounded-md text-white bg-odc-600 hover:bg-odc-700 disabled:opacity-50"
+            >
+              {saveDefaults.isPending ? 'Saving…' : 'Save defaults'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Team management — visible to all team members, but only the
           customer admin can add/edit/remove. */}

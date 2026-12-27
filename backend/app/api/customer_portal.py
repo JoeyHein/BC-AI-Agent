@@ -284,6 +284,7 @@ def get_ordering_profile(
     The portal uses it to prefill a quote only when quoting mode is on.
     Shadow and off return the profile for display and do not change quotes.
     """
+    from app.services.customer_account_defaults import get_customer_defaults
     from app.services.customer_profile_service import get_profile, quoting_mode
     mode = quoting_mode(db)
     profile = get_profile(db, current_user.bc_customer_id) if current_user.bc_customer_id else None
@@ -293,11 +294,21 @@ def get_ordering_profile(
     for key in (
         "track_mount", "track_size", "track_radius", "lift_type",
         "door_series", "panel_color", "panel_design", "delivery_type",
+        "astragal_size", "lhr_mount",
     ):
         spec = stored.get(key) if isinstance(stored.get(key), dict) else None
         if spec and spec.get("value") not in (None, ""):
             fields[key] = spec.get("value")
-    return {"quoting_mode": mode, "apply": mode == "on", "fields": fields}
+    defaults = get_customer_defaults(db, current_user)
+    # Quote Builder always pre-applies saved account defaults. Email quoting
+    # mode still decides whether staff quoting uses the rest of the profile.
+    return {
+        "quoting_mode": mode,
+        "apply": True,
+        "fields": {**fields, **(defaults.get("fields") or {})},
+        "door": defaults.get("door") or {},
+        "delivery_type": defaults.get("delivery_type"),
+    }
 
 
 @router.post("/install-pricing/calculate")
@@ -3987,19 +3998,41 @@ def list_orders(
     if not current_user.bc_customer_id:
         return []
 
+    from app.services.customer_order_status import public_status_fields
+    from app.services.late_orders import normalize_so
+    from app.services.customer_order_lookup import list_local_orders
+
+    statuses = _status_map_for_user(db, current_user)
     try:
         bc_orders = bc_client.get_customer_orders(current_user.bc_customer_id)
     except Exception as e:
         logger.error(f"Error fetching orders from BC: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Failed to fetch orders from Business Central"
-        )
+        local_rows = list_local_orders(db, current_user)
+        if not local_rows:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Business Central is busy — retry",
+            )
+        payload = []
+        for row in local_rows:
+            so = normalize_so(str(row.bc_order_number or ""))
+            extra = public_status_fields(statuses.get(so))
+            payload.append(OrderResponse(
+                id=row.bc_id or row.bc_order_id or str(row.id),
+                number=row.bc_order_number,
+                status=(row.status.value if row.status is not None else "open"),
+                total_amount=float(row.total_amount) if row.total_amount is not None else None,
+                currency=row.currency or "CAD",
+                order_date=row.order_date.isoformat() if row.order_date else None,
+                requested_delivery_date=row.requested_delivery_date.isoformat() if row.requested_delivery_date else None,
+                stage=extra.get("stage"),
+                stage_label=extra.get("stage_label"),
+                stage_at=extra.get("stage_at"),
+                eta=extra.get("eta"),
+                flow=extra.get("flow"),
+            ))
+        return payload
 
-    from app.services.customer_order_status import public_status_fields
-    from app.services.late_orders import normalize_so
-
-    statuses = _status_map_for_user(db, current_user)
     payload = []
     for o in bc_orders:
         so = normalize_so(str(o.get("number") or ""))
@@ -4053,15 +4086,72 @@ def get_order_detail(
         order_data = bc_client.get_customer_order_details(order_id, current_user.bc_customer_id)
     except Exception as e:
         logger.error(f"Error fetching order details from BC: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Failed to fetch order details from Business Central"
-        )
+        order_data = None
+        bc_failed = True
+    else:
+        bc_failed = False
 
     if not order_data:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found"
+        from app.services.customer_order_lookup import local_sales_order
+        from app.db.models import Invoice as LocalInvoice, PackingSlip
+        local = local_sales_order(db, current_user, order_id)
+        if local is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE if bc_failed else status.HTTP_404_NOT_FOUND,
+                detail="Business Central is busy — retry" if bc_failed else "Order not found",
+            )
+        from app.services.customer_order_status import public_status_fields, redact_customer_text
+        from app.services.late_orders import normalize_so
+        so = normalize_so(str(local.bc_order_number or ""))
+        extra = public_status_fields(_status_map_for_user(db, current_user).get(so))
+        local_invoices = db.query(LocalInvoice).filter(LocalInvoice.sales_order_id == local.id).all()
+        slips = db.query(PackingSlip).filter(PackingSlip.so_number == so).all() if so else []
+        return OrderDetailResponse(
+            order=OrderResponse(
+                id=local.bc_id or local.bc_order_id or str(local.id),
+                number=local.bc_order_number,
+                status=(local.status.value if local.status is not None else "open"),
+                total_amount=float(local.total_amount) if local.total_amount is not None else None,
+                currency=local.currency or "CAD",
+                order_date=local.order_date.isoformat() if local.order_date else None,
+                requested_delivery_date=local.requested_delivery_date.isoformat() if local.requested_delivery_date else None,
+                stage=extra.get("stage"),
+                stage_label=extra.get("stage_label"),
+                stage_at=extra.get("stage_at"),
+                eta=extra.get("eta"),
+                flow=extra.get("flow"),
+            ),
+            lines=[
+                OrderLineResponse(
+                    line_number=item.bc_line_no,
+                    item_number=item.item_no,
+                    description=redact_customer_text(item.description),
+                    quantity=item.quantity,
+                    unit_price=float(item.unit_price) if item.unit_price is not None else None,
+                    line_amount=float(item.line_amount) if item.line_amount is not None else None,
+                )
+                for item in (local.line_items or [])
+            ],
+            shipments=[
+                ShipmentResponse(
+                    id=str(slip.id),
+                    number=slip.shipment_number,
+                    shipment_date=slip.posting_date.isoformat() if slip.posting_date else None,
+                    ship_to_name=None,
+                )
+                for slip in slips
+            ],
+            invoices=[
+                InvoiceResponse(
+                    id=inv.bc_invoice_id or str(inv.id),
+                    number=inv.invoice_number,
+                    status=inv.status.value if inv.status is not None else None,
+                    total_amount=float(inv.total_amount) if inv.total_amount is not None else None,
+                    due_date=inv.due_date.isoformat() if inv.due_date else None,
+                    invoice_date=inv.posted_at.isoformat() if inv.posted_at else None,
+                )
+                for inv in local_invoices
+            ],
         )
 
     # Map order lines
