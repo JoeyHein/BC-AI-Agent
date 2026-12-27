@@ -590,7 +590,7 @@ def approve_customer(
     try:
         verification_link = None
         if not customer.email_verified and customer.email_verification_token:
-            verification_link = f"{settings.CUSTOMER_PORTAL_URL}#/verify-email/{customer.email_verification_token}"
+            verification_link = settings.customer_portal_href(f"/verify-email/{customer.email_verification_token}")
 
         notification_service.send_customer_welcome_email(
             customer_email=customer.email,
@@ -2169,7 +2169,7 @@ def admin_reset_password(
     customer.password_reset_expires = datetime.utcnow() + timedelta(hours=1)
     db.commit()
 
-    reset_link = f"{settings.CUSTOMER_PORTAL_URL}#/reset-password/{reset_token}"
+    reset_link = settings.customer_portal_href(f"/reset-password/{reset_token}")
 
     logger.info(f"Admin {current_admin.email} generated password reset for customer {customer.email}")
 

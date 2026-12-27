@@ -26,7 +26,9 @@ function MyOrders() {
       const response = await ordersApi.getAll()
       return response.data
     },
-    enabled: isBCLinked
+    enabled: isBCLinked,
+    refetchOnWindowFocus: true,
+    refetchInterval: 5 * 60 * 1000,
   })
 
   const isComplete = (order) =>

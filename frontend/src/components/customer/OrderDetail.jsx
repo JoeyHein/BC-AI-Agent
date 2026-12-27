@@ -20,7 +20,9 @@ function OrderDetail() {
       const response = await ordersApi.get(id)
       return response.data
     },
-    enabled: isBCLinked
+    enabled: isBCLinked,
+    refetchOnWindowFocus: true,
+    refetchInterval: 5 * 60 * 1000,
   })
 
   const {

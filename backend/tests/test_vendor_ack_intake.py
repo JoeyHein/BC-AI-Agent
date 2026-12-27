@@ -648,9 +648,8 @@ def test_vendor_order_no_patches_odata_purchase_order(monkeypatch):
         seen["if_match"] = headers.get("If-Match")
         return Resp(200, {"No": "PO-000956", "Vendor_Order_No": json["Vendor_Order_No"]})
 
-    import app.integrations.bc.client as bc_mod
-    monkeypatch.setattr(bc_mod.requests, "get", fake_get)
-    monkeypatch.setattr(bc_mod.requests, "patch", fake_patch)
+    monkeypatch.setattr(bc._http, "get", fake_get)
+    monkeypatch.setattr(bc._http, "patch", fake_patch)
 
     result = bc.set_purchase_order_vendor_order_no("PO-000956", "S-ORD116307")
     assert "No eq 'PO-000956'" in seen["get"]
@@ -674,8 +673,7 @@ def test_missing_odata_row_raises(monkeypatch):
         def json(self):
             return {"value": []}
 
-    import app.integrations.bc.client as bc_mod
-    monkeypatch.setattr(bc_mod.requests, "get", lambda *a, **k: Resp())
+    monkeypatch.setattr(bc._http, "get", lambda *a, **k: Resp())
     with pytest.raises(LookupError):
         bc.set_purchase_order_vendor_order_no("PO-000956", "S-ORD116307")
 

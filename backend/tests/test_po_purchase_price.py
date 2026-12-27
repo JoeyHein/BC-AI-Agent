@@ -308,7 +308,7 @@ def test_purchase_price_lines_filter_uses_vendor_uom_qty_and_dates(monkeypatch):
         return response
 
     monkeypatch.setattr(client, "_get_access_token", lambda: "tok")
-    monkeypatch.setattr("app.integrations.bc.client.requests.get", fake_get)
+    monkeypatch.setattr(client._http, "get", fake_get)
     result = client.get_purchase_price_lines(
         item_no="PN10",
         vendor_no="UPW",
@@ -342,7 +342,7 @@ def test_purchase_price_lines_404_is_unavailable(monkeypatch):
         return response
 
     monkeypatch.setattr(client, "_get_access_token", lambda: "tok")
-    monkeypatch.setattr("app.integrations.bc.client.requests.get", fake_get)
+    monkeypatch.setattr(client._http, "get", fake_get)
     result = client.get_purchase_price_lines(item_no="PN10", vendor_no="UPW", as_of_date="2026-10-20")
     assert result["available"] is False
     assert result["entries"] == []

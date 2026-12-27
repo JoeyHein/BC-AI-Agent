@@ -406,8 +406,7 @@ class TestActionAndPermissions:
         client = BusinessCentralClient.__new__(BusinessCentralClient)
         client.company_id = "company-guid"
         client._get_access_token = lambda: "token"
-        import app.integrations.bc.client as client_mod
-        monkeypatch.setattr(client_mod.requests, "post", fake_post)
+        monkeypatch.setattr(client._http, "post", fake_post)
 
         result = client.receive_purchase_order(PO_ID, "PACK-1058", '[{"lineNo":10000,"qty":30}]')
         assert result["postedReceiptNo"] == "PR-1058"

@@ -237,8 +237,8 @@ def test_get_customer_quotes_follows_next_link_and_raises_on_error():
         payload = pages[url]
         return SimpleNamespace(status_code=200, json=lambda: payload, text="")
 
-    with patch.object(BusinessCentralClient, "_get_access_token", return_value="token"), patch(
-        "app.integrations.bc.client.requests.get", side_effect=fake_get
+    with patch.object(BusinessCentralClient, "_get_access_token", return_value="token"), patch.object(
+        client._http, "get", side_effect=fake_get
     ):
         rows = client.get_customer_quotes("guid-1")
     assert [row["id"] for row in rows] == ["q1", "q2"]
@@ -246,8 +246,8 @@ def test_get_customer_quotes_follows_next_link_and_raises_on_error():
     def boom(url, headers=None, timeout=None):
         return SimpleNamespace(status_code=503, json=lambda: {}, text="busy")
 
-    with patch.object(BusinessCentralClient, "_get_access_token", return_value="token"), patch(
-        "app.integrations.bc.client.requests.get", side_effect=boom
+    with patch.object(BusinessCentralClient, "_get_access_token", return_value="token"), patch.object(
+        client._http, "get", side_effect=boom
     ):
         try:
             client.get_customer_quotes("guid-1")

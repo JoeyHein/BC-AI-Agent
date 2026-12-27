@@ -2,7 +2,6 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useCustomerAuth } from '../../contexts/CustomerAuthContext'
 import { useCart } from '../../contexts/CartContext'
 import { useEffect, useState } from 'react'
-import { CUSTOMER_PARTS_FEATURES_ENABLED } from '../../config/featureFlags'
 import { sectionFinderApi } from '../../api/customerClient'
 
 function CustomerLayout() {
@@ -50,7 +49,6 @@ function CustomerLayout() {
 
   const navItems = allNavItems.filter(item => {
     if (item.finder && finderMode !== 'on') return false
-    if (item.storefront && !CUSTOMER_PARTS_FEATURES_ENABLED) return false
     if (item.dealerOnly && !isDealer) return false
     if (item.homeBuilderOnly && !isHomeBuilder) return false
     return true
