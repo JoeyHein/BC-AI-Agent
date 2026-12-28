@@ -320,10 +320,27 @@ def _answers(**extra):
     return body
 
 
+# CI sets dummy BC_* values, so bc_is_configured() is true and cart pricing
+# tries a live inventory fetch. Inject the Kanata panel the cart tests order.
+_CART_INVENTORY = [
+    {
+        "number": "PN65-21005-1600",
+        "displayName": "SECTION, KANATA, BOTTOM",
+        "type": "Inventory",
+        "unitCost": 200.0,
+        "unitPrice": 454.34,
+        "inventory": 4,
+        "blocked": False,
+        "generalProductPostingGroupCode": "HARD",
+    },
+]
+
+
 @pytest.fixture
 def finder_client():
     from app.api import customer_portal as portal
     from app.api.customer_auth import get_current_customer
+    from app.services.storefront_service import set_inventory_override
 
     engine = create_engine(
         "sqlite://",
@@ -356,10 +373,12 @@ def finder_client():
     app.include_router(portal.router)
     app.dependency_overrides[portal.get_db] = _db
     app.dependency_overrides[get_current_customer] = lambda: user
+    set_inventory_override(_CART_INVENTORY)
     client = TestClient(app)
     try:
         yield client, db, user
     finally:
+        set_inventory_override(None)
         db.close()
 
 
